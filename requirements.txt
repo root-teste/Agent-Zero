@@ -2,10 +2,15 @@ fastapi
 uvicorn
 sqlalchemy
 requests
-streamlit
 pandas
 apscheduler>=3.11,<4
 python-dotenv
 typer
 rich
 jsonschema>=4.26,<5
+pillow>=13,<14
+langdetect==1.0.9
+psycopg[binary]==3.3.6
+mcp>=1.2,<2
+mss>=9,<11
+pyautogui>=0.9.54,<1

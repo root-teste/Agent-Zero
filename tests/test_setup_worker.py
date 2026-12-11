@@ -17,9 +17,9 @@ def test_setup_never_overwrites_configuration(tmp_path, monkeypatch):
 
 
 def test_worker_retries_report_without_rerunning_script():
-    from agent import daemon
+    from agent import script_worker as daemon
     claim = Mock(status_code=200)
-    claim.json.return_value = {"job_id": 123, "script_content": "pass", "run_args": {}}
+    claim.json.return_value = {"job_id": 123, "script_content": "pass", "run_args": {}, "worker_id": "local-worker", "execution_token": "x" * 43}
     report = Mock(status_code=200)
     error = daemon.requests.exceptions.ConnectionError("synthetic")
     result = {"status": "success", "stdout": "ok", "stderr": ""}
@@ -32,7 +32,7 @@ def test_worker_retries_report_without_rerunning_script():
 
 
 def test_worker_refuses_disabled_execution(monkeypatch):
-    from agent import daemon
+    from agent import script_worker as daemon
     monkeypatch.setattr(daemon.settings, "EXECUTION_ENABLED", False)
     with patch.object(daemon, "run_once", side_effect=AssertionError("must not run")):
         with pytest.raises(RuntimeError):

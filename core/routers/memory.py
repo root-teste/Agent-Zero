@@ -16,6 +16,6 @@ class SearchRequest(BaseModel):
 def search_memory(request: SearchRequest):
     try:
         results = memory.search(settings.SECOND_BRAIN_ROOT, request.query, request.limit)
-    except memory.MemoryUnavailable as exc:
-        raise HTTPException(503, str(exc)) from None
+    except memory.MemoryUnavailable:
+        raise HTTPException(503, "Busca local indisponível. Verifique a configuração do segundo cérebro.") from None
     return {"results": results, "processing": "local_only", "external_delegation": False}

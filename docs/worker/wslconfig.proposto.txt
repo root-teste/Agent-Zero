@@ -1,0 +1,20 @@
+; PROPOSTA — ainda NÃO aplicada.
+; Destino após aprovação: %USERPROFILE%\.wslconfig (Windows). Aplica-se a todas as distribuições WSL2.
+; Depois de copiar: wsl --shutdown  e  arrancar a distribuição de novo.
+
+[wsl2]
+; Memória máxima para a VM do WSL. O PC tem 32 GB; o Ollama usa a RTX 3060 (VRAM), mas reserva RAM do sistema.
+memory=8GB
+; Processador: o Ryzen 5600G tem 6 núcleos / 12 threads; usar 4 deixa margem para o Windows e o Ollama.
+processors=4
+; Swap dentro da VM, pequeno, para não mascarar falta de memória.
+swap=2GB
+; Rede em NAT (a VM não aparece na LAN e não recebe ligações de fora).
+networkingMode=NAT
+; Firewall do Hyper-V ligado (filtra tráfego de entrada e de saída da VM).
+firewall=true
+; Não expor portas da VM em localhost do Windows.
+localhostForwarding=false
+; Sem GUI nem aninhamento de virtualização.
+guiApplications=false
+nestedVirtualization=false

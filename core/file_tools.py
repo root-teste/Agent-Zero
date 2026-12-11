@@ -1,0 +1,209 @@
+"""Leitura de arquivos e pastas para a sessão local (só leitura, só raízes permitidas).
+
+Raízes: AGENT_FILE_ROOTS (separadas por ';') ou, por padrão, a pasta "Projetos Code" e o
+segundo cérebro. Arquivos com cara de segredo nunca são lidos; o texto sai redigido.
+`learn()` transforma arquivos em memória de longo prazo usando o modelo local.
+"""
+from __future__ import annotations
+
+import fnmatch
+import os
+from pathlib import Path
+
+from . import command_policy, knowledge, local_model
+from .config import settings
+
+LEARN_CHUNK = 5_000
+LEARN_MAX_CHUNKS = 4            # até 20 mil caracteres por arquivo
+MAX_READ_CHARS = 12_000
+MAX_FILE_BYTES = 400_000
+MAX_LIST = 200
+MAX_LEARN_FILES = 8
+TEXT_EXT = {".md", ".txt", ".yml", ".yaml", ".json", ".toml", ".ini", ".conf", ".cfg", ".py", ".ps1",
+            ".sh", ".csv", ".log", ".xml", ".html", ".service", ".sql", ""}
+LEARN_EXT = {".md", ".txt", ".yml", ".yaml"}
+DENY_NAMES = ("*secret*", ".env*", "*.env", "*.key", "*.pem", "*.pfx", "*.p12", "*.kdbx", "id_rsa*",
+              "id_ed25519*", "*credential*", "*credencia*", "*senha*", "*password*", "*token*", "*.sqlite",
+              "*.db", "*.lock")
+DENY_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".gnupg", "secrets"}
+
+
+class FileBlocked(ValueError):
+    pass
+
+
+def roots() -> list[Path]:
+    raw = os.getenv("AGENT_FILE_ROOTS", "")
+    if raw.strip():
+        cand = [Path(p.strip()) for p in raw.split(";") if p.strip()]
+    else:
+        cand = [Path(__file__).resolve().parents[3]]            # .../Projetos Code
+        if settings.SECOND_BRAIN_ROOT:
+            cand.append(Path(settings.SECOND_BRAIN_ROOT))
+    from .runtime_paths import data_directory
+    cand.append(data_directory() / "inbox")                     # onde o sentinela espera arquivos
+    return [p.resolve() for p in cand if p.exists()]
+
+
+def _denied(path: Path) -> bool:
+    name = path.name.lower()
+    return any(fnmatch.fnmatch(name, pat) for pat in DENY_NAMES) or \
+        any(part.lower() in DENY_DIRS for part in path.parts)
+
+
+def _resolve(raw: str) -> Path:
+    text = (raw or "").strip().strip('"').strip("'")
+    if not text or "\x00" in text:
+        raise FileBlocked("Caminho vazio ou inválido.")
+    allowed = roots()
+    p = Path(text)
+    candidates = [p] if p.is_absolute() else [r / p for r in allowed]
+    for c in candidates:
+        try:
+            real = c.resolve()
+        except OSError:
+            continue
+        if real.exists() and any(real == r or r in real.parents for r in allowed):
+            if _denied(real):
+                raise FileBlocked("Arquivo/pasta com cara de segredo: não leio.")
+            return real
+    raise FileBlocked("Caminho fora das pastas permitidas ou inexistente. Pastas permitidas: "
+                      + "; ".join(str(r) for r in allowed))
+
+
+def list_dir(path: str) -> dict:
+    d = _resolve(path)
+    if d.is_file():
+        return {"path": str(d), "file": True, "size": d.stat().st_size}
+    entries, skipped = [], 0
+    for child in sorted(d.iterdir(), key=lambda c: (c.is_file(), c.name.lower())):
+        if _denied(child):
+            skipped += 1
+            continue
+        entry = {"name": child.name + ("/" if child.is_dir() else "")}
+        if child.is_file():
+            entry["size"] = child.stat().st_size
+        entries.append(entry)
+        if len(entries) >= MAX_LIST:
+            break
+    return {"path": str(d), "entries": entries, "hidden_sensitive": skipped}
+
+
+def _text(f: Path) -> str:
+    if f.suffix.lower() not in TEXT_EXT:
+        raise FileBlocked("Só leio arquivos de texto (md, txt, yml, json, conf, py, sh, log...).")
+    if f.stat().st_size > MAX_FILE_BYTES:
+        raise FileBlocked("Arquivo grande demais (> 400 KB).")
+    return f.read_text(encoding="utf-8", errors="replace")
+
+
+def read(path: str, offset: int = 0) -> dict:
+    f = _resolve(path)
+    if f.is_dir():
+        return list_dir(path)
+    body = _text(f)
+    part = body[offset:offset + MAX_READ_CHARS]
+    return {"path": str(f), "chars_total": len(body), "offset": offset,
+            "more": offset + MAX_READ_CHARS < len(body),
+            "text": command_policy.redact(part, MAX_READ_CHARS)}
+
+
+def _learnable(d: Path) -> list[Path]:
+    if d.is_file():
+        return [d]
+    out = []
+    for f in d.rglob("*"):
+        if f.is_file() and not _denied(f) and f.suffix.lower() in LEARN_EXT \
+                and 200 <= f.stat().st_size <= MAX_FILE_BYTES:
+            out.append(f)
+    # documentação primeiro: menos profundo, .md antes, ordem alfabética
+    return sorted(out, key=lambda f: (len(f.relative_to(d).parts), f.suffix.lower() != ".md", f.name.lower()))
+
+
+def learn(db, path: str, skip: int = 0, progress=None) -> dict:
+    """Lê até MAX_LEARN_FILES arquivos (a partir de `skip`) e guarda fatos/procedimentos na memória."""
+    base = _resolve(path)
+    files = _learnable(base)
+    batch = files[skip:skip + MAX_LEARN_FILES]
+    saved = dup = raw_chars = kept_chars = 0
+    done = []
+    say = progress or (lambda text: None)
+    say(f"{len(files)} arquivos na pasta; lendo {len(batch)} agora (do {skip + 1} ao {skip + len(batch)})")
+    for index, f in enumerate(batch, 1):
+        try:
+            where = str(f.relative_to(base)) if base.is_dir() else f.name
+        except ValueError:
+            where = f.name
+        try:
+            body = _text(f)
+        except (FileBlocked, OSError):
+            continue
+        raw_chars += len(body)
+        parts = len(range(0, min(len(body), LEARN_CHUNK * LEARN_MAX_CHUNKS), LEARN_CHUNK))
+        say(f"[{index}/{len(batch)}] lendo {where} ({len(body) // 1000 or 1} mil caracteres, {parts} parte(s))")
+        # Pedaços pequenos: o modelo local estoura o limite de geração com textos longos.
+        items, failed = [], 0
+        for start in range(0, min(len(body), LEARN_CHUNK * LEARN_MAX_CHUNKS), LEARN_CHUNK):
+            try:
+                data = knowledge._extract(f"Arquivo: {f.name}\n\n{body[start:start + LEARN_CHUNK]}")
+                items.extend(data.get("items", []))
+            except local_model.ModelUnavailable:
+                failed += 1
+        n = 0
+        for item in items[:knowledge.MAX_ITEMS_PER_COMPACT * 2]:
+            tags = [t for t in (item.get("tags") or []) if isinstance(t, str)][:5] + [f.stem[:30]]
+            r = knowledge.remember(db, str(item.get("text", "")), item.get("kind", "fact"), tags,
+                                   item.get("importance", 3), source={"file": where})
+            if r.get("saved"):
+                saved += 1
+                n += 1
+                kept_chars += r["chars"]
+            elif r.get("reason") == "já estava guardado":
+                dup += 1
+        say(f"[{index}/{len(batch)}] {where}: {n} itens guardados"
+            + (f", {failed} parte(s) falharam" if failed else ""))
+        entry = {"file": where, "items": n}
+        if failed:
+            entry["chunks_failed"] = failed
+        if len(body) > LEARN_CHUNK * LEARN_MAX_CHUNKS:
+            entry["truncated"] = True
+        done.append(entry)
+    remaining = max(0, len(files) - skip - len(batch))
+    return {"path": str(base), "files_total": len(files), "files_read": done, "items_saved": saved,
+            "duplicates": dup, "raw_chars": raw_chars, "kept_chars": kept_chars,
+            "compression": round(raw_chars / kept_chars, 1) if kept_chars else None,
+            "remaining_files": remaining,
+            "next": f"Chame memory.learn de novo com skip={skip + len(batch)}." if remaining else None}
+
+
+MAX_MATCHES = 40
+MAX_SEARCH_FILES = 3000
+
+
+def search(path: str, text: str) -> dict:
+    """Procura um texto (sem diferenciar maiúsculas) nos arquivos de texto de uma pasta permitida."""
+    needle = (text or "").strip().lower()
+    if len(needle) < 3:
+        raise FileBlocked("Texto de busca curto demais (mínimo 3 caracteres).")
+    base = _resolve(path)
+    files = [base] if base.is_file() else base.rglob("*")
+    matches, scanned = [], 0
+    for f in files:
+        if len(matches) >= MAX_MATCHES or scanned >= MAX_SEARCH_FILES:
+            break
+        try:
+            if not f.is_file() or _denied(f) or f.suffix.lower() not in TEXT_EXT \
+                    or f.stat().st_size > MAX_FILE_BYTES:
+                continue
+            scanned += 1
+            for number, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if needle in line.lower():
+                    where = str(f.relative_to(base)) if base.is_dir() else f.name
+                    matches.append({"file": where, "line": number,
+                                    "text": command_policy.redact(line.strip(), 220)})
+                    if len(matches) >= MAX_MATCHES:
+                        break
+        except OSError:
+            continue
+    return {"path": str(base), "query": text, "files_scanned": scanned, "matches": matches,
+            "truncated": len(matches) >= MAX_MATCHES}

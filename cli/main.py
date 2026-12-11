@@ -267,5 +267,12 @@ def schedule_script(script_id: int, interval_minutes: int):
         rprint(f"[bold red]Erro ao agendar script {script_id}:[/bold red] {response.status_code} - {response.text}")
 
 
+@app.command("chat")
+def chat():
+    """Conversa contínua com o Agente Zero (comandos, agentes, requisições e tela)."""
+    from cli import chat as chat_cli
+    chat_cli.main()
+
+
 if __name__ == "__main__":
     app()

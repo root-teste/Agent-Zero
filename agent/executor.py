@@ -4,7 +4,7 @@ import sys
 import os
 import tempfile
 import json
-from datetime import datetime
+from core.clock import utc_now
 
 def execute_script_logic(script_data: dict, args: dict | None = None) -> dict:
     """
@@ -19,7 +19,7 @@ def execute_script_logic(script_data: dict, args: dict | None = None) -> dict:
         temp_file.write(script_content)
         temp_file_path = temp_file.name
 
-    start_time = datetime.utcnow()
+    start_time = utc_now()
     
     # Prepara os argumentos para o subprocesso
     # Ex: python script.py arg1 arg2
@@ -55,7 +55,7 @@ def execute_script_logic(script_data: dict, args: dict | None = None) -> dict:
         if os.path.exists(temp_file_path):
             os.remove(temp_file_path)
             
-    finished_time = datetime.utcnow()
+    finished_time = utc_now()
 
     return {
         "status": status,

@@ -48,3 +48,25 @@ models/
 .ruff_cache/
 .coverage
 htmlcov/
+
+# Integrações: cofre, fotos derivadas, agenda e recuperação permanecem locais
+*.dpapi
+*.ics
+note-backups/
+sqlite-lab/
+maintenance/
+
+# Arquivos compactados, dumps e scripts manuais de teste contra o home-lab real
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.tgz
+*.bak
+*.dump
+*.sql.gz
+secrets.txt
+test_apis*.py
+test_fase*.py
+/test_final.py
