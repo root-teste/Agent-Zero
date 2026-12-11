@@ -15,6 +15,7 @@ Produção: atrás do NPM (HTTPS/step-ca). Nunca expor sem MCP_API_KEY fora do l
 from __future__ import annotations
 
 import ipaddress
+import hmac
 import os
 
 from mcp.server.fastmcp import FastMCP
@@ -278,9 +279,10 @@ async def agent_result(job_id: str) -> dict:
 # Autenticação por bearer (o Paperclip envia Authorization: Bearer <MCP_API_KEY>)
 # ---------------------------------------------------------------------------
 class _BearerAuthMiddleware:
-    # IPs de origem confiáveis (Paperclip .109, este host .104, loopback). O runtime do
-    # OpenCode chama o MCP sem bearer; liberamos por IP e nenhum outro host da LAN entra.
-    _DEFAULT_IPS = {"127.0.0.1", "::1", "10.20.0.104", "10.20.0.109"}
+    # Só o loopback entra sem chave por padrão. Hosts da LAN que precisam chamar sem bearer
+    # (ex.: o runtime do OpenCode no servidor do Paperclip) vão em MCP_ALLOWED_IPS no .env.
+    # Pedidos que chegam pelo proxy HTTPS (NPM) vêm do IP do proxy: não o coloque na lista.
+    _DEFAULT_IPS = {"127.0.0.1", "::1"}
 
     def __init__(self, app, api_key: str):
         self.app = app
@@ -322,7 +324,8 @@ class _BearerAuthMiddleware:
         presented = auth[7:].strip() if auth.lower().startswith("bearer ") else auth
         if not presented:
             presented = headers.get(b"x-api-key", b"").decode().strip()
-        if presented != self.api_key:
+        if not self.api_key or not presented or not hmac.compare_digest(
+                presented.encode(), self.api_key.encode()):
             await send({"type": "http.response.start", "status": 401,
                         "headers": [(b"content-type", b"application/json")]})
             await send({"type": "http.response.body", "body": b'{"error":"unauthorized"}'})
