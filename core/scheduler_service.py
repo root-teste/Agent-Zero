@@ -4,6 +4,8 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from .database import SessionLocal
 from .models import Job, Script
 from .config import settings
+from . import queue_service
+from .clock import utc_now
 
 logger = logging.getLogger(__name__)
 scheduler = BackgroundScheduler(timezone="UTC")
@@ -15,14 +17,14 @@ def check_scheduled_scripts():
         try:
             scripts = db.query(Script).filter(Script.is_scheduled.is_(True), Script.schedule_interval > 0).all()
             for script in scripts:
-                active = db.query(Job.id).filter(Job.script_id == script.id, Job.status.in_(["pending", "running"])).first()
+                active = db.query(Job.id).filter(Job.script_id == script.id, Job.status.in_(["pending", "running", "uncertain", "needs_review"])).first()
                 if active:
                     continue
                 last = db.query(Job).filter(Job.script_id == script.id).order_by(Job.id.desc()).first()
-                now = datetime.utcnow()
+                now = utc_now()
                 if last and now - (last.finished_at or last.started_at) < timedelta(minutes=script.schedule_interval):
                     continue
-                db.add(Job(script_id=script.id, status="pending", run_args={}))
+                queue_service.enqueue(db, script, {})
             db.commit()
         except Exception:
             db.rollback()

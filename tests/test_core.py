@@ -68,8 +68,9 @@ def test_reports_validate_transition_and_retry(client, monkeypatch):
     job = client.post(f"/run/{sid}").json()
     url = f"/agent/jobs/{job['id']}/report"
     payload = {"status": "success", "stdout": "ok", "finished_at": datetime.now().isoformat()}
-    assert client.post(url, json=payload).status_code == 409
-    client.post("/agent/jobs/claim")
+    assert client.post(url, json=payload).status_code == 422
+    lease = client.post("/agent/jobs/claim").json()
+    payload.update(worker_id=lease["worker_id"], execution_token=lease["execution_token"])
     assert client.post(url, json={**payload, "status": "anything"}).status_code == 422
     assert client.post(url, json=payload).status_code == 200
     assert client.post(url, json=payload).status_code == 200

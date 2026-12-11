@@ -1,6 +1,5 @@
 """Configuração local sem mostrar credenciais nem substituir configuração existente."""
 import argparse
-import os
 from pathlib import Path
 import secrets
 
@@ -14,9 +13,10 @@ def main():
     env = ROOT / ".env"
     if env.exists():
         parser.exit(1, ".env já existe; configuração preservada.\n")
-    base = Path(os.getenv("LOCALAPPDATA", str(Path.home() / ".local/share"))) / "AgentZero"
+    base = Path.home() / ".agent-zero"
     base.mkdir(parents=True, exist_ok=True)
     lines = [f"SYSTEM_API_KEY={secrets.token_urlsafe(48)}", "API_URL=http://127.0.0.1:8000",
+             f"AGENT_ZERO_DATA_DIR={base.as_posix()}",
              f"DATABASE_URL=sqlite:///{(base / 'system.db').as_posix()}",
              "AGENT_ZERO_ENABLE_SCRIPT_EXECUTION=false", "AGENT_ZERO_ENABLE_SCHEDULER=false",
              "AGENT_ZERO_ENABLE_LOCAL_MODEL=false"]

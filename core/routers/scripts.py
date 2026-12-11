@@ -3,9 +3,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from typing import Dict, Any, List
 from pydantic import BaseModel
-from .. import models, database, schemas
+from .. import models, database, schemas, queue_service
 from ..security import require_script_execution
-from jsonschema import Draft202012Validator, SchemaError, ValidationError
+from .. import arguments
 
 router = APIRouter()
 
@@ -29,8 +29,8 @@ def read_script_by_id(script_id: int, db: Session = Depends(database.get_db)):
 @router.post("/scripts/", response_model=schemas.Script)
 def create_script(script: schemas.ScriptCreate, db: Session = Depends(database.get_db)):
     try:
-        Draft202012Validator.check_schema(script.args_schema)
-    except SchemaError:
+        arguments.check_schema(script.args_schema)
+    except ValueError:
         raise HTTPException(422, "Schema de argumentos inválido")
     if script.is_scheduled and not script.schedule_interval:
         raise HTTPException(422, "Agendamento exige intervalo positivo")
@@ -89,13 +89,11 @@ def run_script(script_id: int, run_req: RunRequest = None, db: Session = Depends
     if script.interpreter != "python3":
         raise HTTPException(422, "Apenas Python é suportado pelo executor atual")
     try:
-        Draft202012Validator.check_schema(script.args_schema or {})
-        Draft202012Validator(script.args_schema or {}).validate(args)
-    except (SchemaError, ValidationError):
+        arguments.validate_args(script.args_schema or {}, args)
+    except ValueError:
         raise HTTPException(422, "Argumentos incompatíveis com o schema do script")
     
-    job = models.Job(script_id=script.id, status="pending", run_args=args)
-    db.add(job)
+    job = queue_service.enqueue(db, script, args)
     db.commit()
     db.refresh(job)
     return job

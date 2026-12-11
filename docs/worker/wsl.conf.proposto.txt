@@ -1,0 +1,20 @@
+# PROPOSTA — ainda NÃO aplicada.
+# Destino após aprovação: /etc/wsl.conf dentro da distribuição Ubuntu (sudo).
+# Depois de gravar: no Windows, wsl --shutdown; depois arrancar de novo.
+
+[automount]
+# Sem montagem automática de C:, D: etc. dentro da VM. O worker não vê os ficheiros do utilizador.
+enabled = false
+mountFsTab = false
+
+[interop]
+# Impede executar programas do Windows a partir da VM e de herdar o PATH do Windows.
+enabled = false
+appendWindowsPath = false
+
+[network]
+generateResolvConf = true
+hostname = az-worker
+
+[boot]
+systemd = true
