@@ -44,6 +44,7 @@ def test_absent_memory_does_not_invent_public_projects(client,monkeypatch):
 
 
 def test_reasoning_profile_has_its_own_output_budget(monkeypatch):
+    monkeypatch.setattr(settings,'OLLAMA_NUM_PREDICT',1024)
     monkeypatch.setattr(settings,'OLLAMA_REASONING',True)
     payload=local_model._payload([],settings.OLLAMA_MODEL,False,False)
     assert payload['think'] is True and payload['options']['num_predict']==4096

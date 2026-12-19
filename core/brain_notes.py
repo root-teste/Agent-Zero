@@ -91,11 +91,12 @@ def _scan() -> list:
     notes, raw_texts = [], {}
     truncated = False
     for path in root.rglob("*.md"):
+        if not _allowed(path, root):
+            continue
+        # Conta só notas válidas: a ordem do rglob muda entre NTFS e ext4.
         if len(notes) >= MAX_FILES:
             truncated = True
             break
-        if not _allowed(path, root):
-            continue
         try:
             stat = path.stat()
             if stat.st_size > MAX_READ_BYTES:

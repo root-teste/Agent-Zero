@@ -15,7 +15,7 @@ def _get_n8n_workflows() -> list[dict]:
     try:
         # n8n API endpoint
         response = requests.get(
-            "http://10.20.0.109:5678/api/v1/workflows",
+            f"http://{settings.LAB_HOST_APPS}:5678/api/v1/workflows",
             headers={"Accept": "application/json"},
             timeout=(3, 10)
         )
@@ -45,7 +45,7 @@ def _get_n8n_executions(limit: int = 20) -> list[dict]:
     """Get recent executions from n8n."""
     try:
         response = requests.get(
-            "http://10.20.0.109:5678/api/v1/executions",
+            f"http://{settings.LAB_HOST_APPS}:5678/api/v1/executions",
             params={"limit": limit},
             headers={"Accept": "application/json"},
             timeout=(3, 10)

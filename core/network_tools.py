@@ -89,13 +89,13 @@ def _get_docker_hosts() -> list[dict]:
     # These are hardcoded based on our infrastructure
     return [
         {
-            "ip": "10.20.0.109",
+            "ip": settings.LAB_HOST_APPS,
             "name": "vm102-debian",
             "role": "Lab VM (Docker host)",
             "type": "docker_host"
         },
         {
-            "ip": "10.20.0.90",
+            "ip": settings.LAB_HOST_SERVER2,
             "name": "servidor-2",
             "role": "Edge server (Docker host)",
             "type": "docker_host"

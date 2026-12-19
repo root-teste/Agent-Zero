@@ -70,3 +70,6 @@ secrets.txt
 test_apis*.py
 test_fase*.py
 /test_final.py
+
+# Documentação interna (diários de desenvolvimento, auditorias e contexto do lab): fica só na máquina
+docs/interno/

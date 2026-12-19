@@ -1,9 +1,11 @@
 """Configuração local sem mostrar credenciais nem substituir configuração existente."""
 import argparse
+import os
 from pathlib import Path
 import secrets
 
 from .config import ROOT
+from .runtime_paths import default_data_directory, ensure_private
 
 
 def main():
@@ -13,8 +15,9 @@ def main():
     env = ROOT / ".env"
     if env.exists():
         parser.exit(1, ".env já existe; configuração preservada.\n")
-    base = Path.home() / ".agent-zero"
-    base.mkdir(parents=True, exist_ok=True)
+    # Windows mantém ~/.agent-zero; Linux segue o XDG (~/.local/share/agent-zero), só para o dono.
+    base = Path.home() / ".agent-zero" if os.name == "nt" else default_data_directory()
+    ensure_private(base)
     lines = [f"SYSTEM_API_KEY={secrets.token_urlsafe(48)}", "API_URL=http://127.0.0.1:8000",
              f"AGENT_ZERO_DATA_DIR={base.as_posix()}",
              f"DATABASE_URL=sqlite:///{(base / 'system.db').as_posix()}",
@@ -27,6 +30,8 @@ def main():
         lines.append(f'SECOND_BRAIN_ROOT="{root.as_posix()}"')
     with env.open("x", encoding="utf-8") as file:
         file.write("\n".join(lines) + "\n")
+    if os.name != "nt":
+        env.chmod(0o600)
     print("Configuração criada. Credencial guardada apenas no .env local; execução e modelos desligados.")
 
 

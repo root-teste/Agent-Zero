@@ -188,7 +188,7 @@ def _session_reply(db, conversation_id, messages, body):
         system_note=("MODO PAINEL: o pedido veio do chat do Lab Hub. Leituras rodam na hora. Ações que mudam algo "
                      "(node.exec de mudança, node.fix, memory.forget, pentest.scan) NÃO rodam agora: ao chamá-las, "
                      "a ação vira um cartão de aprovação para o operador. Chame-as com os argumentos exatos quando "
-                     "o pedido pedir ou propuser uma correção. 'VM 102' é a vm-sv1 (10.20.0.109)."),
+                     f"o pedido pedir ou propuser uma correção. 'VM 102' é a vm-sv1 ({settings.LAB_HOST_APPS})."),
         deny_note=("{name} (risco {risk}) ficou registrado como AÇÃO PROPOSTA no painel, aguardando a aprovação do "
                    "operador. Não repita a mesma chamada. Continue o pedido e, no fim, diga quais ações estão "
                    "propostas para aprovação, sem afirmar que foram executadas."))

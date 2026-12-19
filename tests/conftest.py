@@ -18,6 +18,13 @@ for variable in ("WAZUH_API_URL", "WAZUH_API_USER", "WAZUH_API_PASSWORD", "WAZUH
                  "PUBLIC_AGENT_URL", "PUBLIC_AGENT_MODEL", "PUBLIC_AGENT_KEY"):
     os.environ[variable] = ""
 os.environ["WAZUH_LEGACY_SSH_ENABLED"] = "false"
+# Endereços fictícios do lab: o .env do operador (valores reais) nunca entra nos testes.
+for variable, value in (("LAB_NETWORK", "10.20.0.0/24"), ("LAB_HOST_APPS", "10.20.0.109"),
+                        ("LAB_HOST_SERVER2", "10.20.0.90"), ("LAB_HOST_PROXMOX", "10.20.0.103"),
+                        ("LAB_HOST_DESKTOP", "10.20.0.104"), ("SCAN_ALLOWED_NETWORKS", "10.20.0.0/24"),
+                        ("PAPERCLIP_URL", "http://10.20.0.109:3100"), ("NINEROUTER_URL", "http://10.20.0.90:20128/v1"),
+                        ("NODE_SSH_USERS", ""), ("AGENT_FILE_ROOTS", ""), ("OLLAMA_NUM_PREDICT", "1024")):
+    os.environ[variable] = value
 os.environ["RATE_LIMIT_CHAT"] = "1000"
 os.environ["RATE_LIMIT_GENERAL"] = "10000"
 os.environ["UI_AUTH_ENABLED"] = "false"

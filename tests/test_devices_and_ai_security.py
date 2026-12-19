@@ -37,7 +37,7 @@ def cleanup_devices():
     for device in device_registry.list_devices():
         try:
             import asyncio
-            asyncio.get_event_loop().run_until_complete(
+            asyncio.run(
                 device_registry.unregister(device.device_id)
             )
         except Exception:
@@ -86,10 +86,10 @@ class TestDeviceConnectorSecurity:
 
         # Query valid capability
         import asyncio
-        asyncio.get_event_loop().run_until_complete(connector.connect())
+        asyncio.run(connector.connect())
 
         # Valid query
-        data = asyncio.get_event_loop().run_until_complete(
+        data = asyncio.run(
             connector.query("temperature")
         )
         assert data.capability_id == "temperature"
@@ -97,7 +97,7 @@ class TestDeviceConnectorSecurity:
 
         # Invalid capability
         with pytest.raises(ValueError, match="not available"):
-            asyncio.get_event_loop().run_until_complete(
+            asyncio.run(
                 connector.query("invalid_capability")
             )
 
@@ -120,7 +120,7 @@ class TestDeviceConnectorSecurity:
 
         # Query with oversized params
         import asyncio
-        asyncio.get_event_loop().run_until_complete(connector.connect())
+        asyncio.run(connector.connect())
 
         # The MockSensorConnector doesn't actually validate params size in query method
         # This test should verify the capability limit is set correctly

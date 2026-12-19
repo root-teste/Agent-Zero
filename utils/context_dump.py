@@ -12,7 +12,7 @@ def generate_context():
         if not name:
             continue
         path = ROOT / name
-        if path.suffix not in {".py", ".ps1"} or path.is_symlink() or not path.resolve().is_relative_to(ROOT):
+        if path.suffix not in {".py", ".ps1", ".sh"} or path.is_symlink() or not path.resolve().is_relative_to(ROOT):
             continue
         if path.is_file() and path.stat().st_size <= 100_000:
             print(f"\n--- {name} ---\n{path.read_text(encoding='utf-8-sig')}")

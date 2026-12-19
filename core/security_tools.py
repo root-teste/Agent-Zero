@@ -1,4 +1,5 @@
 """Security tools - certificates, audit, and compliance."""
+import os
 import subprocess
 import ssl
 import socket
@@ -68,6 +69,27 @@ def _check_certificate(host: str, port: int = 443, timeout: int = 5) -> dict:
         }
 
 
+def _tls_targets() -> list[dict]:
+    """Serviços cujo certificado é conferido. TLS_CHECK_HOSTS="host:porta:nome,..." no .env;
+    sem ela, exemplos fictícios mais o Wazuh do host de aplicações."""
+    raw = os.getenv("TLS_CHECK_HOSTS", "").strip()
+    if raw:
+        out = []
+        for item in raw.split(","):
+            host, _, rest = item.strip().partition(":")
+            port, _, name = rest.partition(":")
+            if host:
+                out.append({"host": host, "port": int(port or 443), "name": name or host})
+        return out
+    return [
+        {"host": "notas.homelab.example", "port": 443, "name": "Notas"},
+        {"host": "musica.homelab.example", "port": 443, "name": "Navidrome"},
+        {"host": "pass.homelab.example", "port": 443, "name": "Vaultwarden"},
+        {"host": settings.LAB_HOST_APPS, "port": 8443, "name": "Wazuh Dashboard"},
+        {"host": settings.LAB_HOST_APPS, "port": 9200, "name": "Wazuh Indexer"},
+    ]
+
+
 def security_certificates():
     """Check validity of SSL/TLS certificates for known services.
     
@@ -76,22 +98,7 @@ def security_certificates():
     - Cloudflare tunnel endpoints
     - Local services with TLS
     """
-    # Services to check
-    services = [
-        # NPM managed services
-        {"host": "notaspv.casa", "port": 443, "name": "Notas PV"},
-        {"host": "musica.casa", "port": 443, "name": "Navidrome"},
-        {"host": "video.casa", "port": 443, "name": "MeTube"},
-        {"host": "pass.casa", "port": 443, "name": "Vaultwarden"},
-        
-        # Cloudflare tunnel
-        {"host": "pass.homelab.example", "port": 443, "name": "Vaultwarden (public)"},
-        {"host": "receitas.homelab.example", "port": 443, "name": "Mealie (public)"},
-        
-        # Direct services
-        {"host": "10.20.0.109", "port": 8443, "name": "Wazuh Dashboard"},
-        {"host": "10.20.0.109", "port": 9200, "name": "Wazuh Indexer"},
-    ]
+    services = _tls_targets()
     
     certificates = []
     for service in services:
@@ -135,7 +142,7 @@ def security_audit():
     
     # 1. Check SSH configuration (if accessible)
     try:
-        ssh_config = _run_command(["ssh", "-G", "root@10.20.0.103"])
+        ssh_config = _run_command(["ssh", "-G", f"root@{settings.LAB_HOST_PROXMOX}"])
         if "PasswordAuthentication yes" in ssh_config:
             audit_results.append({
                 "category": "SSH",

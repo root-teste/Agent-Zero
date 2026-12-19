@@ -1,6 +1,6 @@
 """az chat — conversa contínua com o Agente Zero no terminal.
 
-  python -m cli.chat            (ou .\\Iniciar-Chat.ps1)
+  python -m cli.chat            (ou ./iniciar-chat.sh no Linux, .\\Iniciar-Chat.ps1 no Windows)
 
 A conversa dura até você sair (/sair, Ctrl+D) ou fechar a janela. Durante a conversa o agente
 consulta, roda comandos nos aparelhos, chama agentes do Paperclip, faz requisições e vê/controla a tela.
@@ -10,6 +10,7 @@ Conversas fechadas à força são oferecidas para compactar na próxima abertura
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 from rich.console import Console
@@ -256,7 +257,7 @@ def _slash(session: session_agent.Session, line: str) -> bool:
         console.print(HELP)
     elif cmd == "/nuvem":
         if not cloud_model.configured():
-            console.print("[yellow]Defina NINEROUTER_API_KEY no .env para usar a nuvem.[/yellow]")
+            console.print("[yellow]Defina NINEROUTER_API_KEY no .env ou rode: python -m core.lab_keys set NINEROUTER_API_KEY[/yellow]")
         else:
             session.mode = "cloud"
             console.print(f"[yellow]Modo NUVEM ({cloud_model.default_model()}): o contexto desta conversa sai da "
@@ -304,7 +305,7 @@ def _slash(session: session_agent.Session, line: str) -> bool:
                 console.print("    " + escape(a["body"][:400]).replace("\n", "\n    "), highlight=False)
         watches = sentinel.list_watches()
         if watches:
-            console.print("[dim]Esperando: " + "; ".join(f"{w['id']} → {w['folder']}\\{w['pattern']}" for w in watches) + "[/dim]")
+            console.print("[dim]Esperando: " + "; ".join(f"{w['id']} → {os.path.join(w['folder'], w['pattern'])}" for w in watches) + "[/dim]")
     elif cmd in ("/mudancas", "/mudanças"):
         with console.status("comparando com a linha de base…"):
             out = sentinel.check_lab(with_audit=True)

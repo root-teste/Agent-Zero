@@ -109,6 +109,7 @@ def test_folder_filter_selects_subtree_and_root_only(brain):
 
 def test_truncated_scan_is_reported(brain, monkeypatch):
     monkeypatch.setattr(brain_notes, "MAX_FILES", 2)
+    (brain / "20-Areas" / "Gama.md").write_text("# Gama\n", encoding="utf-8")
     brain_notes._cache.update(at=0.0, root=None, notes=None, texts={}, links={}, truncated=False)
     stats = brain_notes.stats()
     assert stats["truncated"] is True

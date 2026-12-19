@@ -10,7 +10,7 @@ import time
 import requests
 
 from .config import ROOT, settings
-from .runtime_paths import data_directory
+from .runtime_paths import data_directory, ensure_private
 
 
 def wait_for(url, process, headers=None):
@@ -36,8 +36,7 @@ def main():
         with socket.socket() as probe:
             if probe.connect_ex(("127.0.0.1", port)) == 0:
                 raise RuntimeError(f"Porta {port} já ocupada; nenhuma instância adicional foi iniciada.")
-    data = data_directory()
-    data.mkdir(parents=True, exist_ok=True)
+    data = ensure_private(data_directory())
     from . import maintenance_restore
     maintenance_restore.apply_pending()
     processes = []

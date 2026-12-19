@@ -24,6 +24,8 @@ class Settings:
     # mesma velocidade (52 tok/s). 8k cortava o início do prompt depois de 3-4 resultados de ferramenta.
     OLLAMA_NUM_CTX = max(4096, min(int(os.getenv("OLLAMA_NUM_CTX", "32768")), 131072))
     OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
+    # Limite de saida sem raciocinio; 1024 cortava respostas longas do laboratorio (done_reason=length).
+    OLLAMA_NUM_PREDICT = max(256, min(int(os.getenv("OLLAMA_NUM_PREDICT", "1024")), 8192))
     OLLAMA_LAB_MODEL = os.getenv("OLLAMA_LAB_MODEL", "huihui_ai/qwen3.5-abliterated:9b")
     OBSERVATION_ENABLED = os.getenv("AGENT_ZERO_ENABLE_OBSERVATION", "false").lower() == "true"
     OBSERVATION_WHISPER_PYTHON = os.getenv("OBSERVATION_WHISPER_PYTHON", "")
@@ -52,7 +54,13 @@ class Settings:
     # Caminho antigo por SSH (liga como root ao Proxmox). Desligado por omissão; usar só até a API estar configurada.
     WAZUH_LEGACY_SSH_ENABLED = os.getenv("WAZUH_LEGACY_SSH_ENABLED", "false").lower() == "true"
     # Varreduras: só para redes listadas aqui. Padrão: a LAN própria.
-    SCAN_ALLOWED_NETWORKS = os.getenv("SCAN_ALLOWED_NETWORKS", "10.20.0.0/24")
+    LAB_NETWORK = os.getenv("LAB_NETWORK", "10.20.0.0/24")
+    # Endereços dos hosts do lab. Os padrões são fictícios (documentação); os reais ficam só no .env.
+    LAB_HOST_APPS = os.getenv("LAB_HOST_APPS", "10.20.0.109")        # VM de aplicações (Docker)
+    LAB_HOST_SERVER2 = os.getenv("LAB_HOST_SERVER2", "10.20.0.90")   # servidor de borda (Docker)
+    LAB_HOST_PROXMOX = os.getenv("LAB_HOST_PROXMOX", "10.20.0.103")  # hipervisor
+    LAB_HOST_DESKTOP = os.getenv("LAB_HOST_DESKTOP", "10.20.0.104")  # estação onde o núcleo roda
+    SCAN_ALLOWED_NETWORKS = os.getenv("SCAN_ALLOWED_NETWORKS", LAB_NETWORK)
     SCAN_NMAP_PATH = os.getenv("SCAN_NMAP_PATH", "")
     # Shodan: chave só no .env. Consultas apenas para endereços dentro do escopo.
     SHODAN_API_KEY = os.getenv("SHODAN_API_KEY", "")

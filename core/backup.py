@@ -34,7 +34,7 @@ def before_schema_upgrade(engine, latest):
 
 
 def backup_directory() -> Path:
-    """Diretório de backups: %LOCALAPPDATA%/AgentZero/backups no Windows."""
+    """Diretório de backups: <pasta de dados>/backups (%LOCALAPPDATA%/AgentZero no Windows, ~/.local/share/agent-zero no Linux)."""
     return data_directory() / "backups"
 
 

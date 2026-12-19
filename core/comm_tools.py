@@ -48,7 +48,7 @@ def comm_messages():
     # 1. Check Chatwoot
     try:
         response = requests.get(
-            "http://10.20.0.90:3001/api/v1/accounts/1/conversations",
+            f"http://{settings.LAB_HOST_SERVER2}:3001/api/v1/accounts/1/conversations",
             headers={"api_access_token": secret_value('integration_1')},
             timeout=(3, 10)
         )
@@ -73,7 +73,7 @@ def comm_messages():
     # 2. Check Evolution API (WhatsApp)
     try:
         response = requests.get(
-            "http://10.20.0.90:8080/instance/fetchInstances",
+            f"http://{settings.LAB_HOST_SERVER2}:8080/instance/fetchInstances",
             headers={"apikey": secret_value('integration_2')},
             timeout=(3, 10)
         )
@@ -121,7 +121,7 @@ def comm_whatsapp():
     
     try:
         response = requests.get(
-            "http://10.20.0.90:8080/instance/fetchInstances",
+            f"http://{settings.LAB_HOST_SERVER2}:8080/instance/fetchInstances",
             headers={"apikey": secret_value('integration_2')},
             timeout=(3, 10)
         )

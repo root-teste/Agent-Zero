@@ -65,8 +65,14 @@ def test_setup_uses_explicit_private_data_directory(monkeypatch, tmp_path):
     monkeypatch.setattr(setup, "ROOT", project)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "user"))
     monkeypatch.setattr(sys, "argv", ["setup"])
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     setup.main()
     configured = dotenv_values(project / ".env")
-    assert configured["AGENT_ZERO_DATA_DIR"] == (tmp_path / "user" / ".agent-zero").as_posix()
-    assert configured["DATABASE_URL"] == "sqlite:///" + (tmp_path / "user" / ".agent-zero" / "system.db").as_posix()
+    import os
+    expected = tmp_path / "user" / (".agent-zero" if os.name == "nt" else ".local/share/agent-zero")
+    assert configured["AGENT_ZERO_DATA_DIR"] == expected.as_posix()
+    assert configured["DATABASE_URL"] == "sqlite:///" + (expected / "system.db").as_posix()
+    if os.name != "nt":
+        assert expected.stat().st_mode & 0o777 == 0o700
+        assert (project / ".env").stat().st_mode & 0o777 == 0o600
     assert len(configured["SYSTEM_API_KEY"]) >= 32

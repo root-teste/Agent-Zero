@@ -157,6 +157,52 @@ def test_private_vault_roundtrip_outside_repo(tmp_path, monkeypatch):
     assert private_connections.load("immich")["key"] == "synthetic-private-key"
 
 
+class _MemoryKeyring:
+    """Backend sintético com o mesmo módulo do Secret Service; nada toca o cofre real."""
+    def __init__(self):
+        self.items = {}
+
+    def get_password(self, service, name):
+        return self.items.get((service, name))
+
+    def set_password(self, service, name, value):
+        self.items[(service, name)] = value
+
+
+def _fake_keyring(monkeypatch, module):
+    import keyring
+    backend = _MemoryKeyring()
+    type(backend).__module__ = module
+    monkeypatch.setattr(keyring, "get_keyring", lambda: backend)
+    return backend
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="Secret Service só no Linux")
+def test_private_vault_roundtrip_secret_service(tmp_path, monkeypatch):
+    monkeypatch.setattr(private_connections, "data_directory", lambda: tmp_path)
+    backend = _fake_keyring(monkeypatch, "keyring.backends.SecretService")
+    assert private_connections.configured("immich") is False
+    private_connections.save("immich", {"key": "synthetic-private-key", "url": "https://127.0.0.1"})
+    assert list(backend.items) == [("agent-zero", "immich")]
+    assert not list(tmp_path.rglob("*")), "nada pode ir para o disco"
+    assert private_connections.configured("immich") is True
+    assert private_connections.load("immich")["key"] == "synthetic-private-key"
+    with pytest.raises(private_connections.ConnectionUnavailable):
+        private_connections.configured("desconhecida")
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="Secret Service só no Linux")
+@pytest.mark.parametrize("module", ["keyring.backends.fail", "keyring.backends.null", "keyrings.alt.file", "keyring.backends.chainer"])
+def test_private_vault_refuses_untrusted_backends(monkeypatch, module):
+    backend = _fake_keyring(monkeypatch, module)
+    with pytest.raises(private_connections.ConnectionUnavailable):
+        private_connections.save("immich", {"key": "synthetic"})
+    assert backend.items == {}
+    with pytest.raises(private_connections.ConnectionUnavailable):
+        private_connections.load("immich")
+    assert private_connections.configured("immich") is False
+
+
 def test_removed_photo_preserves_note_but_excludes_it_from_retrieval(client, connected, tmp_path):
     from core import memory
     scope, first = start_scope(client)

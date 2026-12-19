@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from . import command_policy, knowledge, local_model
 from .config import settings
@@ -51,10 +51,17 @@ def _denied(path: Path) -> bool:
         any(part.lower() in DENY_DIRS for part in path.parts)
 
 
+def foreign_path(text: str) -> bool:
+    """Caminho no formato do Windows (C:\\..., \\\\servidor) num sistema que não é Windows."""
+    return os.name != "nt" and (bool(PureWindowsPath(text).drive) or "\\" in text)
+
+
 def _resolve(raw: str) -> Path:
     text = (raw or "").strip().strip('"').strip("'")
     if not text or "\x00" in text:
         raise FileBlocked("Caminho vazio ou inválido.")
+    if foreign_path(text):
+        raise FileBlocked("Caminho no formato do Windows; neste sistema use caminhos como /home/...")
     allowed = roots()
     p = Path(text)
     candidates = [p] if p.is_absolute() else [r / p for r in allowed]

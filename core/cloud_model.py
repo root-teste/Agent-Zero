@@ -1,6 +1,6 @@
 """Modelo na nuvem via 9Router (OpenAI-compatível). Só usado quando o usuário liga /nuvem.
 
-- Chave: NINEROUTER_API_KEY no .env (definida pelo operador; nunca no código).
+- Chave: NINEROUTER_API_KEY no .env ou no cofre local (core.lab_keys; nunca no código).
 - URL: NINEROUTER_URL (padrão http://10.20.0.90:20128/v1); modelo NINEROUTER_MODEL.
 - Antes de enviar, o texto passa por redação de segredos. Imagens NUNCA são enviadas.
 """
@@ -10,7 +10,7 @@ import os
 
 import requests
 
-from . import command_policy
+from . import command_policy, lab_keys
 
 
 class CloudUnavailable(Exception):
@@ -18,7 +18,7 @@ class CloudUnavailable(Exception):
 
 
 def configured() -> bool:
-    return bool(os.getenv("NINEROUTER_API_KEY"))
+    return bool(lab_keys.get("NINEROUTER_API_KEY"))
 
 
 def default_model() -> str:
@@ -26,9 +26,9 @@ def default_model() -> str:
 
 
 def chat(messages: list[dict], model: str | None = None, json_mode: bool = False, timeout: int = 120):
-    key = os.getenv("NINEROUTER_API_KEY", "")
+    key = lab_keys.get("NINEROUTER_API_KEY")
     if not key:
-        raise CloudUnavailable("Defina NINEROUTER_API_KEY no .env para usar /nuvem.")
+        raise CloudUnavailable("Defina NINEROUTER_API_KEY no .env ou no cofre (python -m core.lab_keys set NINEROUTER_API_KEY).")
     url = os.getenv("NINEROUTER_URL", "http://10.20.0.90:20128/v1").rstrip("/") + "/chat/completions"
     clean = [{"role": m["role"], "content": command_policy.redact(str(m.get("content", "")), 60_000)}
              for m in messages]  # sem "images"

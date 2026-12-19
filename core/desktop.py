@@ -22,7 +22,8 @@ from .language_policy import RESPONSE_LANGUAGE
 from .logging_config import audit
 
 MAX_SIDE = 1600
-_KEYS_DENY = {"win+l"}  # bloquear a sessão do Windows derrubaria o próprio controle
+# Bloquear a sessão (Windows ou KDE) derrubaria o próprio controle.
+_KEYS_DENY = {"win+l", "super+l", "meta+l", "ctrl+alt+l"}
 
 
 class DesktopUnavailable(Exception):
@@ -55,6 +56,10 @@ def _dpi_aware() -> None:
 
 def _libs():
     _dpi_aware()
+    import os
+    if platform.system() == "Linux" and os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland":
+        # mss e pyautogui usam X11; no Wayland o XWayland não captura nem controla a área de trabalho real.
+        raise DesktopUnavailable("Sessão Wayland: leitura e controle da tela exigem uma sessão X11 neste PC.")
     try:
         import mss  # noqa: F401
         import pyautogui

@@ -14,3 +14,4 @@ psycopg[binary]==3.3.6
 mcp>=1.2,<2
 mss>=9,<11
 pyautogui>=0.9.54,<1
+keyring>=25,<26

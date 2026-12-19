@@ -178,7 +178,7 @@ def schedules():
 def scripts():
     # Only this reviewed repository's launchers. Never scan home/server folders or read source.
     rows = []
-    for name in ("Iniciar.ps1", "Parar.ps1"):
+    for name in (("Iniciar.ps1", "Parar.ps1") if platform.system() == "Windows" else ("iniciar.sh", "parar.sh")):
         candidate = ROOT / name
         if candidate.is_file() and not candidate.is_symlink():
             rows.append({"name": name, "size_bytes": candidate.stat().st_size})

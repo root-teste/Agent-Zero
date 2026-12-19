@@ -22,6 +22,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
+from .config import settings
 from . import network_memory, learn_tools, pentest_tools, transcribe_tools, tools as core_tools
 
 SERVER_NAME = "agente-zero"
@@ -32,7 +33,8 @@ SERVER_NAME = "agente-zero"
 _mcp_host = os.getenv("MCP_HOST", "127.0.0.1")
 _mcp_port = os.getenv("MCP_PORT", "8077")
 _allowed_hosts = [
-    f"10.20.0.104:{_mcp_port}", "10.20.0.104", "mcp-az.homelab.example",
+    f"{settings.LAB_HOST_DESKTOP}:{_mcp_port}", settings.LAB_HOST_DESKTOP,
+    os.getenv("MCP_PUBLIC_HOST", "mcp-az.homelab.example"),
     f"127.0.0.1:{_mcp_port}", "127.0.0.1", f"localhost:{_mcp_port}", "localhost",
 ]
 _extra = os.getenv("MCP_ALLOWED_HOSTS", "")
@@ -136,7 +138,7 @@ def _is_private_target(target: str) -> bool:
     annotations=ToolAnnotations(title="Varredura nmap (própria rede)", readOnlyHint=False,
                                 destructiveHint=True, openWorldHint=True),
 )
-def pentest_scan(target: str = "10.20.0.0/24", scan_type: str = "quick") -> dict:
+def pentest_scan(target: str = settings.LAB_NETWORK, scan_type: str = "quick") -> dict:
     if not _is_private_target(target):
         return {"available": False, "refused": True,
                 "error": "Alvo fora de RFC1918. Só varredura da própria rede é permitida."}

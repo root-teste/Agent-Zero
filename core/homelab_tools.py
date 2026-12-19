@@ -6,6 +6,7 @@ Includes working integrations for all 13 services:
 - Wazuh (FIXED with JWT auth)
 - Nextcloud, Immich, Firefly III, AdGuard, Navidrome, MeTube (basic checks)
 """
+from .config import settings
 import os
 import requests
 from .integration_secrets import secret_value
@@ -29,12 +30,12 @@ def homelab_mealie_stats():
     """Get Mealie recipe statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.109:9925
+    - URL: http://<LAB_HOST_APPS>:9925
     - No auth required for basic info
     """
     try:
         response = requests.get(
-            "http://10.20.0.109:9925/api/app/about",
+            f"http://{settings.LAB_HOST_APPS}:9925/api/app/about",
             timeout=(3, 10)
         )
         
@@ -66,12 +67,12 @@ def homelab_grafana_stats():
     """Get Grafana dashboard statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.109:3000
+    - URL: http://<LAB_HOST_APPS>:3000
     Credenciais: consultar exclusivamente o cofre local.
     """
     try:
         response = requests.get(
-            "http://10.20.0.109:3000/api/health",
+            f"http://{settings.LAB_HOST_APPS}:3000/api/health",
             auth=("admin", secret_value('integration_3')),
             timeout=(3, 10)
         )
@@ -81,7 +82,7 @@ def homelab_grafana_stats():
             
             # Get dashboards count
             dash_response = requests.get(
-                "http://10.20.0.109:3000/api/search",
+                f"http://{settings.LAB_HOST_APPS}:3000/api/search",
                 auth=("admin", secret_value('integration_3')),
                 timeout=(3, 10)
             )
@@ -117,12 +118,12 @@ def homelab_prometheus_stats():
     """Get Prometheus metrics statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.109:9090
+    - URL: http://<LAB_HOST_APPS>:9090
     - No auth required (internal)
     """
     try:
         response = requests.get(
-            "http://10.20.0.109:9090/api/v1/status/config",
+            f"http://{settings.LAB_HOST_APPS}:9090/api/v1/status/config",
             timeout=(3, 10)
         )
         
@@ -131,7 +132,7 @@ def homelab_prometheus_stats():
             
             # Get targets
             targets_response = requests.get(
-                "http://10.20.0.109:9090/api/v1/targets",
+                f"http://{settings.LAB_HOST_APPS}:9090/api/v1/targets",
                 timeout=(3, 10)
             )
             
@@ -166,12 +167,12 @@ def homelab_vaultwarden_stats():
     """Get Vaultwarden statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.109:8082
+    - URL: http://<LAB_HOST_APPS>:8082
     - Note: Vaultwarden doesn't expose public API
     """
     try:
         response = requests.get(
-            "http://10.20.0.109:8082",
+            f"http://{settings.LAB_HOST_APPS}:8082",
             timeout=(3, 10)
         )
         
@@ -201,12 +202,12 @@ def homelab_chatwoot_stats():
     """Get Chatwoot statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.90:3001
+    - URL: http://<LAB_HOST_SERVER2>:3001
     - API Token: [credential removed]
     """
     try:
         response = requests.get(
-            "http://10.20.0.90:3001/api/v1/accounts/1/conversations",
+            f"http://{settings.LAB_HOST_SERVER2}:3001/api/v1/accounts/1/conversations",
             headers={"api_access_token": secret_value('integration_1')},
             timeout=(10, 30)  # Extended timeout for slow service
         )
@@ -241,12 +242,12 @@ def homelab_evolution_stats():
     """Get Evolution API (WhatsApp) statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.90:8080
+    - URL: http://<LAB_HOST_SERVER2>:8080
     - API Key: [credential removed]
     """
     try:
         response = requests.get(
-            "http://10.20.0.90:8080/instance/fetchInstances",
+            f"http://{settings.LAB_HOST_SERVER2}:8080/instance/fetchInstances",
             headers={"apikey": secret_value('integration_2')},
             timeout=(3, 10)
         )
@@ -290,7 +291,7 @@ def homelab_wazuh_stats():
     """Get Wazuh statistics - FIXED with JWT authentication.
     
     Uses credentials from secrets.txt:
-    - URL: https://10.20.0.109:55000 (API Manager, NOT dashboard port 8443)
+    - URL: https://<LAB_HOST_APPS>:55000 (API Manager, NOT dashboard port 8443)
     Credenciais: consultar exclusivamente o cofre local.
     
     Authentication flow:
@@ -301,7 +302,7 @@ def homelab_wazuh_stats():
     try:
         # Passo 1: Obter JWT token
         auth_response = requests.post(
-            "https://10.20.0.109:55000/security/user/authenticate",
+            f"https://{settings.LAB_HOST_APPS}:55000/security/user/authenticate",
             auth=("wazuh-wui", secret_value('integration_4')),
             verify=False,
             timeout=(3, 15)
@@ -326,7 +327,7 @@ def homelab_wazuh_stats():
         headers = {"Authorization": f"Bearer {token}"}
         
         manager_response = requests.get(
-            "https://10.20.0.109:55000/manager/info",
+            f"https://{settings.LAB_HOST_APPS}:55000/manager/info",
             headers=headers,
             verify=False,
             timeout=(3, 10)
@@ -343,7 +344,7 @@ def homelab_wazuh_stats():
         
         # Passo 3: Obter agentes
         agents_response = requests.get(
-            "https://10.20.0.109:55000/agents",
+            f"https://{settings.LAB_HOST_APPS}:55000/agents",
             headers=headers,
             verify=False,
             timeout=(3, 10)
@@ -382,7 +383,7 @@ def homelab_nextcloud_stats():
     """Get Nextcloud statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.109:8080
+    - URL: http://<LAB_HOST_APPS>:8080
     Credenciais: consultar exclusivamente o cofre local.
     
     NOTE: OCS API may have rate limiting (429).
@@ -391,7 +392,7 @@ def homelab_nextcloud_stats():
     try:
         # Usar status.php que funciona sem rate limit
         status_response = requests.get(
-            "http://10.20.0.109:8080/status.php",
+            f"http://{settings.LAB_HOST_APPS}:8080/status.php",
             timeout=(3, 10)
         )
         
@@ -414,7 +415,7 @@ def homelab_nextcloud_stats():
             # Tentar OCS API (pode ter rate limit)
             try:
                 ocs_response = requests.get(
-                    "http://10.20.0.109:8080/ocs/v1.php/cloud/capabilities",
+                    f"http://{settings.LAB_HOST_APPS}:8080/ocs/v1.php/cloud/capabilities",
                     auth=("admin", secret_value('integration_6')),
                     headers={"OCS-APIRequest": "true", "Accept": "application/json"},
                     timeout=(3, 10)
@@ -454,7 +455,7 @@ def homelab_immich_stats():
     """Get Immich photo/video library statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.109:2283
+    - URL: http://<LAB_HOST_APPS>:2283
     Credenciais: consultar exclusivamente o cofre local.
     
     NOTE: Requires valid email for login. Email format validation required.
@@ -463,7 +464,7 @@ def homelab_immich_stats():
     try:
         # Verificar se está online
         response = requests.get(
-            "http://10.20.0.109:2283",
+            f"http://{settings.LAB_HOST_APPS}:2283",
             timeout=(3, 10)
         )
         
@@ -493,7 +494,7 @@ def homelab_firefly_stats():
     """Get Firefly III financial statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.109:8081
+    - URL: http://<LAB_HOST_APPS>:8081
     Credenciais: consultar exclusivamente o cofre local.
     
     NOTE: Firefly III API requires OAuth2/Personal Access Token for JSON responses.
@@ -503,7 +504,7 @@ def homelab_firefly_stats():
     try:
         # Testar se está online (sem Accept header para evitar 401)
         response = requests.get(
-            "http://10.20.0.109:8081/",
+            f"http://{settings.LAB_HOST_APPS}:8081/",
             timeout=(3, 10)
         )
         
@@ -533,7 +534,7 @@ def homelab_adguard_stats():
     """Get AdGuard Home DNS statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.90:8082
+    - URL: http://<LAB_HOST_SERVER2>:8082
     Credenciais: consultar exclusivamente o cofre local.
     
     NOTE: API requires authentication but credentials in secrets.txt
@@ -542,7 +543,7 @@ def homelab_adguard_stats():
     try:
         # Verificar se está online
         response = requests.get(
-            "http://10.20.0.90:8082",
+            f"http://{settings.LAB_HOST_SERVER2}:8082",
             timeout=(3, 10)
         )
         
@@ -572,7 +573,7 @@ def homelab_navidrome_stats():
     """Get Navidrome music library statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.90:4533
+    - URL: http://<LAB_HOST_SERVER2>:4533
     - Subsonic API requires user/password
     
     NOTE: Subsonic API requires valid credentials.
@@ -581,7 +582,7 @@ def homelab_navidrome_stats():
     try:
         # Testar Subsonic API ping sem auth
         response = requests.get(
-            "http://10.20.0.90:4533/rest/ping",
+            f"http://{settings.LAB_HOST_SERVER2}:4533/rest/ping",
             params={"v": "1.16.1", "c": "AgentZero", "f": "json"},
             timeout=(3, 10)
         )
@@ -616,7 +617,7 @@ def homelab_metube_stats():
     """Get MeTube download statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.90:8081
+    - URL: http://<LAB_HOST_SERVER2>:8081
     - No authentication required
     
     NOTE: MeTube doesn't expose public REST API.
@@ -624,7 +625,7 @@ def homelab_metube_stats():
     """
     try:
         response = requests.get(
-            "http://10.20.0.90:8081",
+            f"http://{settings.LAB_HOST_SERVER2}:8081",
             timeout=(3, 10)
         )
         
@@ -654,13 +655,13 @@ def homelab_npm_stats():
     """Get Nginx Proxy Manager statistics.
     
     Uses credentials from secrets.txt:
-    - URL: http://10.20.0.90:81
+    - URL: http://<LAB_HOST_SERVER2>:81
     Credenciais: consultar exclusivamente o cofre local.
     """
     try:
         # Login para obter token
         login_response = requests.post(
-            "http://10.20.0.90:81/api/tokens",
+            f"http://{settings.LAB_HOST_SERVER2}:81/api/tokens",
             json={
                 "identity": os.getenv("NPM_IDENTITY", ""),
                 "secret": secret_value('integration_5')
@@ -687,7 +688,7 @@ def homelab_npm_stats():
         headers = {"Authorization": f"Bearer {token}"}
         
         proxies_response = requests.get(
-            "http://10.20.0.90:81/api/nginx/proxy-hosts",
+            f"http://{settings.LAB_HOST_SERVER2}:81/api/nginx/proxy-hosts",
             headers=headers,
             timeout=(3, 10)
         )
@@ -698,7 +699,7 @@ def homelab_npm_stats():
         
         # Obter redirection hosts
         redirects_response = requests.get(
-            "http://10.20.0.90:81/api/nginx/redirection-hosts",
+            f"http://{settings.LAB_HOST_SERVER2}:81/api/nginx/redirection-hosts",
             headers=headers,
             timeout=(3, 10)
         )

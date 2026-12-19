@@ -8,9 +8,14 @@ import shutil
 import requests
 from sqlalchemy import func, select
 
-from . import database, models, nodes, sentinel
+from . import database, lab_keys, models, nodes, sentinel
 from .config import settings
 from .runtime_paths import data_directory
+
+
+def _script(name: str) -> str:
+    """Dica de script conforme o sistema: .\\Iniciar-X.ps1 no Windows, ./iniciar-x.sh no Linux."""
+    return f".\\{name}.ps1" if os.name == "nt" else f"./{name.lower()}.sh"
 
 
 def _http(url: str, timeout: float = 2.5) -> int | None:
@@ -52,14 +57,14 @@ def run() -> dict:
     add("Modelo local (Ollama)", models_ok, detail, "abra o Ollama ou rode: ollama serve")
 
     port = os.getenv("MCP_PORT", "8077")
-    add("Servidor MCP (Paperclip → agente)", _port(port), f"porta {port}", r".\Iniciar-MCP.ps1")
+    add("Servidor MCP (Paperclip → agente)", _port(port), f"porta {port}", _script("Iniciar-MCP"))
     hub_port = os.getenv("NODE_HUB_PORT", "8078")
     add("Node Hub (daemons dos aparelhos)", _http(f"http://127.0.0.1:{hub_port}/health") == 200,
-        f"porta {hub_port}", r".\Iniciar-NodeHub.ps1", needed=False)
+        f"porta {hub_port}", _script("Iniciar-NodeHub"), needed=False)
     beat = sentinel.alive()
     add("Sentinela (arquivos e lab)", bool(beat),
         f"pid {beat['pid']}, lab {'ligado' if beat.get('lab') else 'desligado'}" if beat else "parado",
-        r"/vigiar no az chat ou .\Iniciar-Sentinela.ps1", needed=False)
+        "/vigiar no az chat ou " + _script("Iniciar-Sentinela"), needed=False)
 
     paperclip = os.getenv("PAPERCLIP_URL", "http://10.20.0.109:3100")
     add("Paperclip", _http(paperclip) is not None, paperclip, "confira o container no .109", needed=False)
@@ -70,8 +75,9 @@ def run() -> dict:
     add("nmap neste PC", bool(shutil.which("nmap")), shutil.which("nmap") or "ausente",
         "opcional: instale o nmap para pentest.scan local (os servidores já têm)", needed=False)
     for key, purpose in (("NINEROUTER_API_KEY", "/nuvem"), ("PAPERCLIP_API_KEY", "paperclip.* e modo privado")):
-        add(f"Chave {key}", bool(os.getenv(key)), "definida" if os.getenv(key) else "não definida",
-            f"defina no .env para habilitar {purpose}", needed=False)
+        origin = lab_keys.source(key)
+        add(f"Chave {key}", bool(origin), f"definida ({origin})" if origin else "não definida",
+            f"defina no .env ou rode: python -m core.lab_keys set {key} (habilita {purpose})", needed=False)
 
     with database.SessionLocal() as db:
         rows = nodes.list_nodes(db)

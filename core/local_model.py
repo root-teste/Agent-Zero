@@ -47,6 +47,12 @@ class ModelUnavailable(Exception):
     pass
 
 
+class ToolCallUnparsed(ModelUnavailable):
+    """O Ollama devolveu 500 na chamada nativa de ferramentas (ex.: "qwen3.5 tool call parsing failed",
+    quando o modelo escreve <parameter> antes de <function>). O serviço está de pé; a etapa pode ser
+    refeita no modo JSON, que não passa pelo parser de ferramentas do Ollama."""
+
+
 class GenerationBudgetExceeded(ModelUnavailable):
     pass
 
@@ -105,7 +111,7 @@ def _payload(messages, model, stream, json_mode, reasoning_override=None):
     reasoning = (settings.OLLAMA_REASONING or (json_mode and settings.OLLAMA_STRUCTURED_REASONING)) if override is None else override
     body = {"model": model, "messages": messages, "stream": stream, "think": reasoning,
             "keep_alive": settings.OLLAMA_KEEP_ALIVE,
-            "options": {"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": 4096 if reasoning else 1024}}
+            "options": {"num_ctx": settings.OLLAMA_NUM_CTX, "num_predict": max(4096, settings.OLLAMA_NUM_PREDICT) if reasoning else settings.OLLAMA_NUM_PREDICT}}
     if _output_budget.get() is not None:
         body["options"]["num_predict"] = _output_budget.get()
     if json_mode:
@@ -140,6 +146,8 @@ def chat_tools(messages, model=None, tools=None):
             response = session.post(settings.OLLAMA_URL.rstrip("/") + "/api/chat",
                                     json=_tool_payload(messages, model, tools or []),
                                     timeout=(3, 180), allow_redirects=False)
+        if response.status_code == 500:
+            raise ToolCallUnparsed("O Ollama não conseguiu interpretar a chamada de ferramenta do modelo.")
         if response.status_code != 200:
             raise ModelUnavailable("O modelo local está indisponível. Verifique o serviço e os pesos instalados.")
         data = response.json()

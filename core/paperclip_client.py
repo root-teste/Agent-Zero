@@ -1,7 +1,7 @@
 """Cliente do Paperclip para a sessão: ver tarefas, criar tarefa para um agente e acordá-lo.
 
 Config (.env, definida pelo operador): PAPERCLIP_URL (padrão http://10.20.0.109:3100),
-PAPERCLIP_API_KEY (chave de board/agente) e PAPERCLIP_COMPANY_ID (padrão: Pessoal).
+PAPERCLIP_API_KEY (chave de board/agente; .env ou cofre local via core.lab_keys) e PAPERCLIP_COMPANY_ID (id da empresa no Paperclip; obrigatório).
 Escritas (criar tarefa / acordar agente) passam por confirmação na sessão.
 """
 from __future__ import annotations
@@ -10,7 +10,8 @@ import os
 
 import requests
 
-PESSOAL = "a58f5f73-c568-4636-a0f0-c9e1eab73ca7"
+from . import lab_keys
+
 
 
 class PaperclipUnavailable(Exception):
@@ -18,11 +19,13 @@ class PaperclipUnavailable(Exception):
 
 
 def _cfg():
-    key = os.getenv("PAPERCLIP_API_KEY", "")
+    key = lab_keys.get("PAPERCLIP_API_KEY")
     if not key:
-        raise PaperclipUnavailable("Defina PAPERCLIP_API_KEY no .env para falar com o Paperclip.")
-    return os.getenv("PAPERCLIP_URL", "http://10.20.0.109:3100").rstrip("/"), key, \
-        os.getenv("PAPERCLIP_COMPANY_ID", PESSOAL)
+        raise PaperclipUnavailable("Defina PAPERCLIP_API_KEY no .env ou no cofre (python -m core.lab_keys set PAPERCLIP_API_KEY).")
+    company = os.getenv("PAPERCLIP_COMPANY_ID", "").strip()
+    if not company:
+        raise PaperclipUnavailable("Defina PAPERCLIP_COMPANY_ID no .env com o id da empresa no Paperclip.")
+    return os.getenv("PAPERCLIP_URL", "http://10.20.0.109:3100").rstrip("/"), key, company
 
 
 def _call(method: str, path: str, body=None):

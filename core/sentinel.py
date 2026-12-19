@@ -97,6 +97,8 @@ def _watch_target(raw: str) -> tuple[Path, str]:
     text = (raw or "").strip().strip('"').strip("'")
     if not text or text.lower() in ("inbox", "entrada", "caixa de entrada"):
         return inbox(), "*"
+    if file_tools.foreign_path(text):
+        raise file_tools.FileBlocked("Caminho no formato do Windows; neste sistema use caminhos como /home/...")
     p = Path(text)
     if not p.is_absolute():
         p = inbox() / p

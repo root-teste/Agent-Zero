@@ -10,12 +10,15 @@ destructive pede sempre · gui exige liberar o controle de tela uma vez por sess
 """
 from __future__ import annotations
 
+import getpass
 import json
+import platform
 import re
 import socket
 import subprocess
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -25,6 +28,7 @@ from . import (cloud_model, command_policy, database, desktop, diagnostics, file
                network_memory, node_router, nodes, paperclip_client, tools as core_tools)
 from . import node_ssh
 from .clock import utc_now
+from .config import settings
 from .language_policy import RESPONSE_LANGUAGE
 
 import os
@@ -39,7 +43,8 @@ CONTEXT_CHARS = 26_000
 KEEP_RECENT = 10
 GUI = "gui"
 OSINT = "osint"      # consulta sai para fontes públicas: a sessão libera uma vez
-LOCAL_HOSTS = {"local", "localhost", "127.0.0.1", "este-pc", "pc-desktop", "10.20.0.104"}
+LOCAL_HOSTS = {"local", "localhost", "127.0.0.1", "este-pc", "pc-desktop", socket.gethostname().lower(),
+               settings.LAB_HOST_DESKTOP}
 
 
 # ---------------------------------------------------------------------------
@@ -333,7 +338,7 @@ def _gui(method: str):
 GENERIC_TOKENS = {"status", "snapshot", "homelab", "recent", "errors", "overview", "hosts"}
 # Sempre visíveis: cobrem a maior parte dos pedidos do dia a dia.
 BASE_TOOLS = ("node.health", "lab.sweep", "node.audit", "node.logs", "node.exec", "node.list", "net.check",
-              "memory.recall", "brain.search", "files.list", "files.read", "watch.file", "alerts.list")
+              "memory.recall", "brain.search", "files.list", "files.read", "files.search", "watch.file", "alerts.list")
 # (palavras no pedido) -> ferramentas extras. Nome terminado em "." vale como prefixo.
 TOPIC_TOOLS = [
     (("osint", "domínio", "dominio", "whois", "subdom", "exposi", "exposto", "reputa", "investig", "dossi",
@@ -352,6 +357,8 @@ TOPIC_TOOLS = [
      ("memory.",)),
     (("arquivo", "pasta", "diretór", "diretor", "leia", "ler ", "procure", "busque", "caminho", ":\\", "documento"),
      ("files.", "memory.learn")),
+    (("segundo c", "cérebro", "cerebro", "vault", "obsidian", "nota", "anotaç", "anotac"),
+     ("files.", "brain.", "memory.learn")),
     (("paperclip", "tarefa", "agente", "issue", "acorde", "delegue"), ("paperclip.",)),
     (("áudio", "audio", "transcre", ".wav", "gravação", "gravacao"), ("speech.",)),
     (("tela", "clique", "clicar", "mouse", "digite", "janela", "abra o", "abra a", "screenshot", "teclado",
@@ -628,12 +635,42 @@ class Session:
             "à mão (Ferramenta de Captura, Bloco de Notas, Explorer para ele arrastar arquivo etc.) quando existe "
             "um jeito de você mesmo fazer. Para 'tirar um print'/'printar a tela' use screen.shot (captura e salva o "
             "PNG sozinho, padrão em Downloads) — jamais abra app de captura. Para criar/copiar/mover arquivo use "
-            "comando (New-Item, Copy-Item, etc.) ou as ferramentas files.*, não a interface. Só use input.*/janelas "
+            "comando (" + ("New-Item, Copy-Item etc." if os.name == "nt" else "mkdir, cp, mv etc.") + ") ou as ferramentas files.*, não a interface. Só use input.*/janelas "
             "quando a tarefa EXIGE a interface gráfica de um app específico e não há caminho por comando. Entregue "
             "o resultado concreto (o caminho do arquivo, a saída do comando), não um passo a passo para o usuário.\n"
+            + self._machine()
             + self._lab_map()
             + (self.system_note + "\n" if self.system_note else "")
             + ("" if self._native() else "Ferramentas ([risco]):\n" + "\n".join(lines)))
+
+    @staticmethod
+    def _machine() -> str:
+        """Onde o agente está: sistema, pastas que domina e como trabalhar no segundo cérebro."""
+        brain = settings.SECOND_BRAIN_ROOT or ""
+        try:
+            from . import file_tools
+            roots = "; ".join(str(r) for r in file_tools.roots())
+        except Exception:  # noqa: BLE001 — sem raízes, o bloco segue sem elas
+            roots = ""
+        if os.name == "nt":
+            system = "Este PC (host 'local') roda Windows; comandos locais em PowerShell (-NoProfile)."
+        else:
+            system = (f"Este PC (host 'local', {socket.gethostname()}) roda Linux ({platform.freedesktop_os_release().get('PRETTY_NAME', 'Linux')}), "
+                      f"usuário {getpass.getuser()}, home {Path.home()}. Comandos locais são Linux, em argv sem shell: "
+                      "grep, rg, find, ls, cat, head, wc, git, systemctl --user, journalctl --user, df, free, ip, ss.")
+        lines = [system]
+        if roots:
+            lines.append(f"Pastas que você domina (files.*): {roots}.")
+        if brain:
+            lines.append(
+                f"Segundo cérebro = vault Obsidian em {brain} (Markdown; 00-Inbox, 10-Projetos, 20-Areas, 30-Recursos, "
+                "40-Arquivo, 90-Config). Tarefas são linhas '- [ ]' (abertas) e '- [x]' (feitas), às vezes com data "
+                "(📅 AAAA-MM-DD ou AAAA-MM-DD no texto). Para perguntas sobre o vault, consulte o CONTEÚDO REAL: "
+                f"files.search, ou node.exec host 'local' com argv como [\"grep\",\"-rn\",\"--include=*.md\",\"- \\[ \\]\",\"{brain}\"]; "
+                "depois leia as notas relevantes com files.read. brain.search é só busca aproximada por assunto. "
+                "Tarefas do vault não são issues do Paperclip.")
+        lines.append("Nunca afirme que algo não existe ou está vazio sem ter buscado na fonte certa.")
+        return "\n".join(lines) + "\n"
 
     @staticmethod
     def _lab_map() -> str:
@@ -647,10 +684,11 @@ class Session:
             return ""
         items = []
         for n in rows[:30]:
-            via = "este PC, use host local" if n["id"] in LOCAL_HOSTS else ("daemon" if n.get("online") else ("ssh" if n.get("ssh") else "sem rota"))
+            via = "este PC, use host local" if n["id"] in LOCAL_HOSTS or n.get("address") in LOCAL_HOSTS else ("daemon" if n.get("online") else ("ssh" if n.get("ssh") else "sem rota"))
             items.append(f"{n['id']}={n.get('address') or '?'}({via})")
-        return ("Rede do lab: 10.20.0.0/24. Aparelhos (id=IP(rota)): " + ", ".join(items) + ". "
-                "Use o id ou o IP completo em 'host'; '.90' significa 10.20.0.90. Nunca invente IP, rede ou "
+        prefix = settings.LAB_NETWORK.split("/")[0].rsplit(".", 1)[0]
+        return (f"Rede do lab: {settings.LAB_NETWORK}. Aparelhos (id=IP(rota)): " + ", ".join(items) + ". "
+                f"Use o id ou o IP completo em 'host'; '.90' significa {prefix}.90. Nunca invente IP, rede ou "
                 "caminho. Para 'como está o aparelho X' use node.health; para 'como está o lab' use lab.sweep; "
                 "para segurança use node.audit; para logs use node.logs; só use node.exec quando essas não bastarem. "
                 "Para pastas/arquivos do PC use files.list/files.read/files.search; para 'aprender/reter' o conteúdo "
@@ -711,7 +749,10 @@ class Session:
                 working[i] = {"role": "tool", "content": working[i]["content"],
                               "tool_name": working[i - 1]["tool_calls"][0]["function"]["name"]}
         working[0] = {"role": "system", "content": self._system()}
-        message, model_name = local_model.chat_tools(working, tools=self._schemas())
+        try:
+            message, model_name = local_model.chat_tools(working, tools=self._schemas())
+        except local_model.ToolCallUnparsed:
+            return self._decide_json_fallback(working)
         calls = message.get("tool_calls") or []
         if calls:
             fn = calls[0].get("function") or {}
@@ -729,6 +770,34 @@ class Session:
         if embedded:
             return embedded, model_name, {"role": "assistant", "content": content}
         return ({"answer": content} if content else None), model_name, {"role": "assistant", "content": content}
+
+    def _decide_json_fallback(self, working: list[dict]) -> tuple[dict | None, str, dict]:
+        """Refaz UMA etapa no modo JSON quando o parser de ferramentas do Ollama falha. A mensagem guardada
+        volta no formato nativo, para a etapa seguinte seguir o protocolo de ferramentas."""
+        self.on_event("progress", {"text": "o Ollama não entendeu a chamada de ferramenta; refazendo esta etapa em modo JSON"})
+        previous = self.tool_mode
+        self.tool_mode = "json"
+        try:
+            plain = [{"role": "system", "content": self._system()}]
+            for item in working[1:]:
+                if item.get("tool_calls"):
+                    fn = item["tool_calls"][0]["function"]
+                    plain.append({"role": "assistant", "content": json.dumps(
+                        {"tool": fn.get("name", ""), "args": fn.get("arguments") or {}}, ensure_ascii=False)})
+                elif item.get("role") == "tool":
+                    plain.append({"role": "user", "content": item.get("content", "")})
+                else:
+                    plain.append({"role": item["role"], "content": item.get("content", "")})
+            raw, model_name = self._model(plain)
+        finally:
+            self.tool_mode = previous
+        decision = self._parse(raw)
+        if decision and decision.get("tool"):
+            args = decision.get("args") if isinstance(decision.get("args"), dict) else {}
+            return decision, model_name, {"role": "assistant", "content": "",
+                                          "tool_calls": [{"function": {"name": str(decision["tool"]), "arguments": args}}]}
+        return decision, model_name, {"role": "assistant",
+                                      "content": decision.get("answer", "") if decision else raw}
 
     @staticmethod
     def _parse(raw: str) -> dict | None:
