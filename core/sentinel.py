@@ -314,7 +314,13 @@ def check_lab(with_audit: bool = True, hosts: list[str] | None = None) -> dict:
 def baseline(host: str) -> dict:
     with database.SessionLocal() as db:
         node = nodes.resolve(db, host)
-    data = _load(home() / "baseline" / f"{node.id if node else host}.json", None)
+    if node is None or not node.id:
+        return {"host": host, "baseline": None, "note": "aparelho não registrado; linha de base indisponível."}
+    base = (home() / "baseline").resolve()
+    path = (base / f"{node.id}.json").resolve()
+    if not path.is_relative_to(base):
+        return {"host": host, "baseline": None, "note": "identificador de aparelho inválido."}
+    data = _load(path, None)
     return data or {"host": host, "baseline": None, "note": "ainda sem linha de base; rode lab.changes."}
 
 
@@ -379,9 +385,13 @@ class Runner:
 def main() -> None:
     from dotenv import load_dotenv
     load_dotenv()
-    from . import migrations
-    migrations.initialize_schema(database.engine)
+    from . import maintenance_lock, migrations
+    with maintenance_lock.hold_service_lock():
+        migrations.initialize_schema(database.engine)
+        _run()
 
+
+def _run() -> None:
     def show(alert: dict) -> None:
         print(f"[{alert['when']}] {alert['severity'].upper()} {alert['title']}\n{alert['body']}\n", flush=True)
     print(f"Sentinela ligado. Caixa de entrada: {inbox()}  |  lab a cada {LAB_MINUTES} min", flush=True)

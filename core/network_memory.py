@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -257,37 +258,39 @@ def _ensure_seeded(conn: sqlite3.Connection) -> None:
 
 def inventory(estado: str | None = None, categoria: str | None = None) -> dict:
     """Lista o inventário carregado. Não escaneia — só lê o que já está em memória."""
-    conn = _connect()
     try:
-        _ensure_seeded(conn)
+        with closing(_connect()) as seed_conn:
+            _ensure_seeded(seed_conn)
     except NetworkMemoryUnavailable as exc:
         return {"available": False, "error": str(exc)}
-    conn = _connect()
+    except sqlite3.Error:
+        return {"available": False, "error": "Memória de rede indisponível."}
     try:
-        ensure_schema(conn)
-        sql = "SELECT * FROM network_assets"
-        clauses, params = [], []
-        if estado:
-            clauses.append("estado = ?")
-            params.append(estado)
-        if categoria:
-            clauses.append("categoria = ?")
-            params.append(categoria)
-        if clauses:
-            sql += " WHERE " + " AND ".join(clauses)
-        sql += " ORDER BY ip IS NULL, ip"
-        rows = conn.execute(sql, params).fetchall()
-        meta = {r["key"]: r["value"] for r in conn.execute("SELECT key,value FROM network_meta")}
-        return {
-            "available": True,
-            "cidr": meta.get("cidr"),
-            "gateway": meta.get("gateway"),
-            "seeded_at": meta.get("seeded_at"),
-            "count": len(rows),
-            "assets": [_row_to_asset(r) for r in rows],
-        }
-    finally:
-        conn.close()
+        with closing(_connect()) as conn:
+            ensure_schema(conn)
+            sql = "SELECT * FROM network_assets"
+            clauses, params = [], []
+            if estado:
+                clauses.append("estado = ?")
+                params.append(estado)
+            if categoria:
+                clauses.append("categoria = ?")
+                params.append(categoria)
+            if clauses:
+                sql += " WHERE " + " AND ".join(clauses)
+            sql += " ORDER BY ip IS NULL, ip"
+            rows = conn.execute(sql, params).fetchall()
+            meta = {r["key"]: r["value"] for r in conn.execute("SELECT key,value FROM network_meta")}
+            return {
+                "available": True,
+                "cidr": meta.get("cidr"),
+                "gateway": meta.get("gateway"),
+                "seeded_at": meta.get("seeded_at"),
+                "count": len(rows),
+                "assets": [_row_to_asset(r) for r in rows],
+            }
+    except sqlite3.Error:
+        return {"available": False, "error": "Memória de rede indisponível."}
 
 
 def route(host: str) -> dict:
@@ -295,34 +298,36 @@ def route(host: str) -> dict:
     needle = (host or "").strip()
     if not needle:
         return {"available": False, "error": "Informe host (id, nome ou IP)."}
-    conn = _connect()
     try:
-        _ensure_seeded(conn)
+        with closing(_connect()) as seed_conn:
+            _ensure_seeded(seed_conn)
     except NetworkMemoryUnavailable as exc:
         return {"available": False, "error": str(exc)}
-    conn = _connect()
+    except sqlite3.Error:
+        return {"available": False, "error": "Memória de rede indisponível."}
     try:
-        ensure_schema(conn)
-        rows = conn.execute(
-            """
-            SELECT * FROM network_assets
-            WHERE id = ?1 OR ip = ?1
-               OR lower(nome) LIKE '%' || lower(?1) || '%'
-               OR lower(id)   LIKE '%' || lower(?1) || '%'
-            """,
-            (needle,),
-        ).fetchall()
-        if not rows:
-            return {"available": True, "found": False, "host": needle,
-                    "hint": "Não está no inventário. Rode uma varredura explícita para descobrir."}
-        if len(rows) > 1:
-            return {"available": True, "found": True, "ambiguous": True, "host": needle,
-                    "candidates": [{"id": r["id"], "nome": r["nome"], "ip": r["ip"]} for r in rows]}
-        asset = _row_to_asset(rows[0])
-        return {"available": True, "found": True, "host": needle, "asset": asset,
-                "access_hints": asset["access_hints"]}
-    finally:
-        conn.close()
+        with closing(_connect()) as conn:
+            ensure_schema(conn)
+            rows = conn.execute(
+                """
+                SELECT * FROM network_assets
+                WHERE id = ?1 OR ip = ?1
+                   OR lower(nome) LIKE '%' || lower(?1) || '%'
+                   OR lower(id)   LIKE '%' || lower(?1) || '%'
+                """,
+                (needle,),
+            ).fetchall()
+            if not rows:
+                return {"available": True, "found": False, "host": needle,
+                        "hint": "Não está no inventário. Rode uma varredura explícita para descobrir."}
+            if len(rows) > 1:
+                return {"available": True, "found": True, "ambiguous": True, "host": needle,
+                        "candidates": [{"id": r["id"], "nome": r["nome"], "ip": r["ip"]} for r in rows]}
+            asset = _row_to_asset(rows[0])
+            return {"available": True, "found": True, "host": needle, "asset": asset,
+                    "access_hints": asset["access_hints"]}
+    except sqlite3.Error:
+        return {"available": False, "error": "Memória de rede indisponível."}
 
 
 def render_access_skill() -> str:

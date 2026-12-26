@@ -4,11 +4,12 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import logging
+import os
 
 from sqlalchemy.engine import make_url
 
 from .config import settings
-from .runtime_paths import data_directory
+from .runtime_paths import data_directory, ensure_private
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +30,11 @@ def before_schema_upgrade(engine, latest):
     if result.get("status") != "ok" or not result.get("integrity_verified"):
         raise RuntimeError("Atualização recusada sem um backup anterior verificado.")
     directory = backup_directory() / "pre-migration"
-    directory.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(Path(result["path"]), directory / result["backup_id"])
+    ensure_private(directory)
+    destination = directory / result["backup_id"]
+    shutil.copyfile(Path(result["path"]), destination)
+    if hasattr(os, "chmod"):
+        os.chmod(destination, 0o600)
 
 
 def backup_directory() -> Path:
@@ -58,7 +62,7 @@ def create_backup() -> dict:
         return {"status": "skipped", "reason": "Banco não encontrado"}
 
     target_dir = backup_directory()
-    target_dir.mkdir(parents=True, exist_ok=True)
+    ensure_private(target_dir)
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     target_path = target_dir / f"agent-zero-{timestamp}.db"
@@ -68,6 +72,8 @@ def create_backup() -> dict:
         with closing(sqlite3.connect(str(db_path), timeout=10)) as source:
             with closing(sqlite3.connect(str(target_path))) as destination:
                 source.backup(destination)
+        if hasattr(os, "chmod"):
+            os.chmod(target_path, 0o600)
         # Verificação de integridade.
         with closing(sqlite3.connect(str(target_path))) as check:
             result = check.execute("PRAGMA quick_check").fetchall()
@@ -109,8 +115,12 @@ def list_backups() -> list:
     if not target_dir.is_dir():
         return []
     files = sorted(target_dir.glob("agent-zero-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
-    return [
-        {"name": f.name, "size_bytes": f.stat().st_size,
-         "created_at": datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).isoformat()}
-        for f in files
-    ]
+    out = []
+    for f in files:
+        try:
+            stat = f.stat()
+        except OSError:
+            continue
+        out.append({"name": f.name, "size_bytes": stat.st_size,
+                    "created_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()})
+    return out

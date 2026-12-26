@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from typing import Dict, Any, List
@@ -6,8 +6,9 @@ from pydantic import BaseModel
 from .. import models, database, schemas, queue_service
 from ..security import require_script_execution
 from .. import arguments
+from ..rate_limiter import require_general_rate
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_general_rate)])
 
 # --- Modelos de Request ---
 class RunRequest(BaseModel):
@@ -16,7 +17,8 @@ class RunRequest(BaseModel):
 # --- Endpoints de Scripts ---
 
 @router.get("/scripts/", response_model=List[schemas.Script])
-def read_scripts(skip: int = 0, limit: int = 100, db: Session = Depends(database.get_db)):
+def read_scripts(skip: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=200),
+                 db: Session = Depends(database.get_db)):
     return db.query(models.Script).offset(skip).limit(limit).all()
 
 @router.get("/scripts/{script_id}", response_model=schemas.Script)
@@ -75,7 +77,7 @@ def update_script(script_id: int, script_update: schemas.ScriptUpdate, db: Sessi
 # --- Endpoint para listar Jobs ---
 
 @router.get("/jobs", response_model=List[schemas.Job])
-def list_jobs(limit: int = 50, db: Session = Depends(database.get_db)):
+def list_jobs(limit: int = Query(50, ge=1, le=200), db: Session = Depends(database.get_db)):
     return db.query(models.Job).order_by(desc(models.Job.id)).limit(limit).all()
 
 # --- Endpoint de Execução ---

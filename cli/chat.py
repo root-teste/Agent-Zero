@@ -422,9 +422,10 @@ def _slash(session: session_agent.Session, line: str) -> bool:
             except nodes.NodeError as exc:
                 console.print(f"[red]{exc}[/red]")
                 return True
-        console.print(Panel(f"No aparelho, rode (válido por 30 min, uso único):\n"
-                            f"  python3 az-node.py enroll --hub {node_router.hub_url()} --node {arg} --code {code}\n"
-                            f"  python3 az-node.py install", title=f"inscrever {arg}"))
+        console.print(Panel(f"No aparelho, como usuário normal (não root), rode (válido por 30 min, uso único):\n"
+                            f"  python3 agent/daemon.py enroll --hub {node_router.hub_url()} --node {arg} --code {code}\n"
+                            f"  python3 agent/daemon.py install   # ou copie agent/daemon.py para ~/.az-node/az-node.py\n"
+                            f"O hub precisa de HTTPS (exceto loopback em testes locais).", title=f"inscrever {arg}"))
     elif cmd == "/memoria" and arg.lower().startswith("revis"):
         with database.SessionLocal() as db:
             rev = knowledge.review(db)

@@ -81,10 +81,11 @@ def _sha(value: str) -> str:
 
 def _fts_available(db) -> bool:
     try:
-        db.execute(text("SELECT 1 FROM knowledge_fts LIMIT 1"))
+        # Savepoint: uma falha (índice ausente/FTS5 desligado) não pode desfazer a transação em curso.
+        with db.begin_nested():
+            db.execute(text("SELECT 1 FROM knowledge_fts LIMIT 1"))
         return True
     except Exception:  # noqa: BLE001
-        db.rollback()
         return False
 
 
@@ -177,21 +178,25 @@ def plan_compaction(db, conversation_id: int, model=None, extracted: dict | None
 
 def commit_compaction(db, plan: dict) -> dict:
     added = 0
-    for c in plan.get("items", []):
-        if c.get("duplicate"):
-            db.execute(text("UPDATE knowledge_items SET uses = uses + 1, last_used = :now WHERE sha = :sha"),
-                       {"now": utc_now(), "sha": c["sha"]})
-            continue
-        item = models.KnowledgeItem(
-            kind=c["kind"], text=c["text"], tags=c["tags"], importance=c["importance"],
-            source_refs=[{"conversation": plan["conversation_id"], "raw_chars": plan["raw_chars"]}]
-            if c["kind"] == "episode" else [{"conversation": plan["conversation_id"]}],
-            sha=c["sha"], chars=len(c["text"]), tokens_est=tokens(len(c["text"])), tier="hot")
-        db.add(item)
-        db.flush()
-        _fts_insert(db, item)
-        added += 1
-    db.commit()
+    try:
+        for c in plan.get("items", []):
+            if c.get("duplicate"):
+                db.execute(text("UPDATE knowledge_items SET uses = uses + 1, last_used = :now WHERE sha = :sha"),
+                           {"now": utc_now(), "sha": c["sha"]})
+                continue
+            item = models.KnowledgeItem(
+                kind=c["kind"], text=c["text"], tags=c["tags"], importance=c["importance"],
+                source_refs=[{"conversation": plan["conversation_id"], "raw_chars": plan["raw_chars"]}]
+                if c["kind"] == "episode" else [{"conversation": plan["conversation_id"]}],
+                sha=c["sha"], chars=len(c["text"]), tokens_est=tokens(len(c["text"])), tier="hot")
+            db.add(item)
+            db.flush()
+            _fts_insert(db, item)
+            added += 1
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {"added": added, "cost": cost_report(db)}
 
 
@@ -218,10 +223,14 @@ def remember(db, body: str, kind: str = "fact", tags=None, importance: int = 3, 
     item = models.KnowledgeItem(kind=c["kind"], text=c["text"], tags=c["tags"], importance=c["importance"],
                                 source_refs=[source or {"manual": True}], sha=sha, chars=len(c["text"]),
                                 tokens_est=tokens(len(c["text"])))
-    db.add(item)
-    db.flush()
-    _fts_insert(db, item)
-    db.commit()
+    try:
+        db.add(item)
+        db.flush()
+        _fts_insert(db, item)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {"saved": True, "id": item.id, "chars": item.chars, "tokens_est": item.tokens_est}
 
 
@@ -380,13 +389,23 @@ def review(db, limit: int = 30) -> dict:
 def forget_source(db, source_file: str) -> dict:
     """Apaga tudo que veio de um arquivo (ex.: documento desatualizado que foi reaprendido)."""
     removed = 0
-    for item in db.execute(select(models.KnowledgeItem)).scalars().all():
-        refs = item.source_refs if isinstance(item.source_refs, list) else []
-        if refs and refs[0].get("file") == source_file:
-            _fts_delete(db, item)
-            db.delete(item)
-            removed += 1
-    db.commit()
+    try:
+        for item in db.execute(select(models.KnowledgeItem)).scalars().all():
+            refs = item.source_refs
+            if isinstance(refs, str):
+                try:
+                    refs = json.loads(refs)
+                except ValueError:
+                    refs = []
+            if isinstance(refs, list) and refs and isinstance(refs[0], dict) \
+                    and refs[0].get("file") == source_file:
+                _fts_delete(db, item)
+                db.delete(item)
+                removed += 1
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {"forgotten": removed, "file": source_file}
 
 
@@ -518,7 +537,11 @@ def forget(db, item_id: int) -> dict:
     if item is None:
         return {"forgotten": False, "reason": "id não encontrado"}
     preview = item.text[:120]
-    _fts_delete(db, item)
-    db.delete(item)
-    db.commit()
+    try:
+        _fts_delete(db, item)
+        db.delete(item)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {"forgotten": True, "id": item_id, "text": preview}

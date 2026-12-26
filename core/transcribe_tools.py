@@ -49,9 +49,9 @@ def transcribe(filename: str, language: str = "auto") -> dict:
     try:
         result = observation.transcribe(target.read_bytes(), language=language)
         return {"available": True, "file": name, **result}
-    except observation.InvalidMedia as exc:
-        return {"available": False, "error": f"Áudio inválido (use WAV PCM 16 bit): {exc}"}
-    except observation.AudioUnavailable as exc:
-        return {"available": False, "error": f"Motor de transcrição indisponível: {exc}"}
+    except observation.InvalidMedia:
+        return {"available": False, "error": "Áudio inválido (use WAV PCM 16 bit)."}
+    except observation.AudioUnavailable:
+        return {"available": False, "error": "Motor de transcrição indisponível."}
     except Exception as exc:  # noqa: BLE001
         return {"available": False, "error": f"Falha na transcrição: {type(exc).__name__}"}

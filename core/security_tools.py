@@ -65,7 +65,7 @@ def _check_certificate(host: str, port: int = 443, timeout: int = 5) -> dict:
             "host": host,
             "port": port,
             "status": "error",
-            "error": str(e)
+            "error": f"Falha ao verificar o certificado ({type(e).__name__})."
         }
 
 

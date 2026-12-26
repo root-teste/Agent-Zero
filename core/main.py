@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from . import database, models, scheduler_service, migrations, queue_service
+from . import database, maintenance_lock, models, scheduler_service, migrations, queue_service
 from .config import settings
 from .routers import agent, agent_schedules, agent_tasks, brain, capabilities, chat, delegation, memory, notes, operations, scripts, tasks, tools, devices, network as network_router, wazuh as wazuh_router
 from .security import get_api_key
@@ -23,7 +23,7 @@ from .routers import live as live_router
 
 
 @asynccontextmanager
-async def lifespan(app):
+async def _service_lifespan(app):
     global setup_setup
     if not setup_setup:
         setup_logging()
@@ -64,8 +64,16 @@ async def lifespan(app):
         schedules_service.stop()
 
 
+@asynccontextmanager
+async def lifespan(app):
+    with maintenance_lock.hold_service_lock():
+        async with _service_lifespan(app):
+            yield
+
+
 app = FastAPI(title="Agente Zero — núcleo local", version="0.5.0", lifespan=lifespan,
-              dependencies=[Depends(get_api_key)], docs_url=None, redoc_url=None, openapi_url=None)
+              docs_url=None, redoc_url=None, openapi_url=None)
+API_AUTH = [Depends(get_api_key)]
 
 # CORS restritivo — origens explícitas apenas
 # Configurar ALLOWED_ORIGINS em .env para acesso público
@@ -83,37 +91,26 @@ app.add_middleware(
 
 # Integrar autenticação UI se habilitada
 try:
-    from .ui_auth import UIAuthMiddleware, SecurityHeadersMiddleware, setup_auth_routes
-    if os.getenv("UI_AUTH_ENABLED", "false").lower() == "true":
-        app.add_middleware(UIAuthMiddleware)
-        setup_auth_routes(app)
-    app.add_middleware(SecurityHeadersMiddleware)
+    from . import ui_auth
+    if ui_auth.UI_AUTH_ENABLED:
+        ui_auth._validate_config()
+        app.add_middleware(ui_auth.UIAuthMiddleware)
+        ui_auth.setup_auth_routes(app)
+    app.add_middleware(ui_auth.SecurityHeadersMiddleware)
 except ImportError:
     pass  # UI auth é opcional
 
-app.include_router(agent.router, prefix="/agent")
-app.include_router(tasks.router)
-app.include_router(scripts.router)
-app.include_router(notes.router)
-app.include_router(memory.router)
-app.include_router(chat.router)
-app.include_router(delegation.router)
-app.include_router(tools.router)
-app.include_router(operations.router)
-app.include_router(devices.router)
-app.include_router(brain.router)
-app.include_router(agent_tasks.router)
-app.include_router(agent_schedules.router)
-app.include_router(capabilities.router)
-app.include_router(security_scan_router.router)
-app.include_router(network_router.router)
-app.include_router(wazuh_router.router)
-app.include_router(observation_router.router)
-app.include_router(speech_router.router)
-app.include_router(integrations_router.router)
-app.include_router(objectives_router.router)
-app.include_router(orchestration_router.router)
-app.include_router(live_router.router)   # sessão ao vivo para a janela web do Lab Hub
+API_ROUTERS = (
+    tasks.router, scripts.router, notes.router, memory.router, chat.router,
+    delegation.router, tools.router, operations.router, devices.router, brain.router,
+    agent_tasks.router, agent_schedules.router, capabilities.router, security_scan_router.router,
+    network_router.router, wazuh_router.router, observation_router.router, speech_router.router,
+    integrations_router.router, objectives_router.router, orchestration_router.router,
+    live_router.router,  # sessão ao vivo para a janela web do Lab Hub
+)
+app.include_router(agent.router, prefix="/agent", dependencies=API_AUTH)
+for _router in API_ROUTERS:
+    app.include_router(_router, dependencies=API_AUTH)
 
 
 @app.middleware("http")
@@ -129,7 +126,7 @@ async def rate_limit_handler(request, exc):
     return JSONResponse(status_code=429, content=exc.detail if hasattr(exc, "detail") else {"error": "Limite excedido"})
 
 
-@app.get("/health")
+@app.get("/health", dependencies=API_AUTH)
 def health(request: Request):
     return {
         "status": "ok",
@@ -144,7 +141,7 @@ def health(request: Request):
     }
 
 
-@app.get("/diagnostics")
+@app.get("/diagnostics", dependencies=API_AUTH)
 def diagnostics(request: Request):
     """Diagnóstico do estado do sistema — sem conteúdo privado nem segredos."""
     require_general_rate(request)

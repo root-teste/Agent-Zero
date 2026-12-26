@@ -41,7 +41,8 @@ def keep_lease(job_id, credentials, stop):
 
 
 def run_once():
-    response = requests.post(f"{settings.API_URL}/agent/jobs/claim", json={"worker_id": settings.WORKER_ID})
+    response = requests.post(f"{settings.API_URL}/agent/jobs/claim", json={"worker_id": settings.WORKER_ID},
+                             timeout=15)
     if response.status_code == 404:
         return False
     response.raise_for_status()

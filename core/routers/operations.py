@@ -7,8 +7,9 @@ from ..clock import utc_now
 from ..config import settings
 from ..database import get_db
 from ..migrations import LATEST
+from ..rate_limiter import require_general_rate
 
-router = APIRouter(prefix="/operations")
+router = APIRouter(prefix="/operations", dependencies=[Depends(require_general_rate)])
 
 
 @router.get("/status")

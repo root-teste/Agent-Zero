@@ -116,8 +116,10 @@ def run(target: str, argv: list[str], timeout: int = 60, stdin: str | None = Non
                 "status": "done" if r.returncode == 0 else "failed"}
     except subprocess.TimeoutExpired:
         return {"exit_code": None, "stdout": "", "stderr": "tempo esgotado", "status": "timeout"}
-    except (SSHUnavailable, OSError) as exc:
+    except SSHUnavailable as exc:
         return {"exit_code": None, "stdout": "", "stderr": str(exc)[:200], "status": "failed"}
+    except OSError as exc:
+        return {"exit_code": None, "stdout": "", "stderr": f"falha ao executar ssh ({type(exc).__name__})", "status": "failed"}
 
 
 def copy_daemon(target: str, new_host: bool = False) -> dict:
@@ -133,8 +135,10 @@ def copy_daemon(target: str, new_host: bool = False) -> dict:
                             str(DAEMON_SOURCE), f"{target}:{REMOTE_DIR}/az-node.py"],
                            capture_output=True, text=True, timeout=60, shell=False)
         return {"status": "done" if r.returncode == 0 else "failed", "stderr": r.stderr[:500]}
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        return {"status": "failed", "stderr": str(exc)[:200]}
+    except subprocess.TimeoutExpired:
+        return {"status": "failed", "stderr": "tempo esgotado"}
+    except OSError as exc:
+        return {"status": "failed", "stderr": f"falha ao copiar o daemon ({type(exc).__name__})"}
 
 
 def bootstrap(target: str, hub_url: str, node_id: str, code: str, new_host: bool = False) -> dict:

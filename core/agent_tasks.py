@@ -40,9 +40,29 @@ def _get(db, task_id):
     return task
 
 
+def _expired(created) -> bool:
+    now = utc_now()
+    if created is not None and created.tzinfo is None and now.tzinfo is not None:
+        now = now.replace(tzinfo=None)
+    return created is not None and now - created > ACTION_TTL
+
+
+def _expire(db, item_ids) -> int:
+    return db.execute(update(models.AgentTask).where(
+        models.AgentTask.id.in_(list(item_ids)), models.AgentTask.status == "proposed"
+    ).values(status="expired", decided_at=utc_now(),
+             result={"erro": "Proposta com mais de 12 h; peça de novo ao agente para conferir o estado atual."})).rowcount
+
+
 def approve(db, task_id: int):
     """Transição atómica proposed -> running. Quem perde a corrida recebe conflito, sem repetir a ação."""
     item = _get(db, task_id)
+    if item.status == "proposed" and _expired(item.created_at):
+        changed = _expire(db, [item.id])
+        db.commit()
+        if changed != 1:
+            raise TaskConflict()
+        return db.get(models.AgentTask, item.id)
     if item.arguments is not None:
         return _approve_action(db, item)
     if item.tool_id not in tools.WRITE_TOOLS:
@@ -185,15 +205,8 @@ def _note_in_conversation(db, task, status: str, result: dict) -> None:
 
 
 def _approve_action(db, item):
-    created = item.created_at
-    now = utc_now()
-    if created is not None and created.tzinfo is None and now.tzinfo is not None:
-        now = now.replace(tzinfo=None)
-    if created is not None and now - created > ACTION_TTL:
-        changed = db.execute(update(models.AgentTask).where(
-            models.AgentTask.id == item.id, models.AgentTask.status == "proposed").values(
-            status="expired", decided_at=utc_now(),
-            result={"erro": "Proposta com mais de 12 h; peça de novo ao agente para conferir o estado atual."})).rowcount
+    if _expired(item.created_at):
+        changed = _expire(db, [item.id])
         db.commit()
         if changed != 1:
             raise TaskConflict()
