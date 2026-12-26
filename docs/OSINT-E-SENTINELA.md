@@ -3,15 +3,17 @@
 Implementado em 16/11/2026. Testes: `tests/test_osint_sentinel.py`. Suíte 555 ✔. Régua `python -m core.agent_eval`: 24/24 (3 rodadas).
 
 ## OSINT (`core/osint.py`)
-Reúne e verifica informação **pública** sobre domínios, IPs públicos, URLs e páginas. Não há busca por pessoas
-(nome, CPF, telefone, perfis). Alvos da rede própria são recusados (para eles: `node.audit`, `net.check`).
+Reúne e verifica informação **pública** sobre domínios, IPs públicos, URLs e páginas. Pessoas e empresas têm guia próprio:
+[OSINT de pessoas](OSINT-DE-PESSOAS.md). Alvos da rede própria são recusados (para eles: `node.audit`, `net.check`).
 
 | ferramenta | o que traz | fonte |
 |---|---|---|
 | `osint.dossier` | tudo abaixo de uma vez, lista de achados, arquivo salvo com as origens | — |
-| `osint.dns` | A/AAAA/MX/NS/TXT/CAA, SPF e DMARC, achados de e-mail | Cloudflare DNS-over-HTTPS |
+| `osint.dns` | A/AAAA/MX/NS/TXT/CAA/SOA, SPF, DMARC, MTA-STS, DNSSEC, serviços usados | Cloudflare DNS-over-HTTPS |
 | `osint.whois` | registro do domínio (datas, nameservers) ou dono do IP | RDAP |
 | `osint.certs` | subdomínios vistos em certificados; destaca vpn/dev/admin/git… | crt.sh |
+| `osint.subdomains` | subdomínios que ainda respondem e apontamentos quebrados | crt.sh + DNS |
+| `osint.photo` | câmera, data, GPS, edição e incoerências de uma imagem local ou de um endereço | a própria imagem |
 | `osint.exposure` | portas, software e CVEs que a internet já viu num IP | Shodan InternetDB |
 | `osint.wayback` | primeira e última captura do site | Internet Archive |
 | `osint.site` | redirecionamentos, servidor, cabeçalhos de segurança, título | o próprio site (1 GET) |
@@ -24,8 +26,9 @@ Reúne e verifica informação **pública** sobre domínios, IPs públicos, URLs
   `/osint exemplo.com.br` já faz o dossiê. `OSINT_ALWAYS_ON=true` no `.env` dispensa a pergunta.
 - Fontes sem chave. `_get` só fala com a lista `SOURCES`; `fetch`/`site` recusam endereços que resolvem para rede privada.
 - A delegação do Paperclip **não** recebe `osint.*` (a nuvem não dispara consultas externas).
+- `osint.photo` não identifica quem aparece na foto. Metadados podem ser editados, e redes sociais costumam apagá-los.
 - Limites conhecidos: crt.sh cai com frequência (o dossiê segue e lista a fonte que falhou); `.casa`, `.local` etc. são
-  recusados; sem busca na web (não há buscador sem chave confiável) — a verificação parte de uma URL que você fornece.
+  recusados; a busca na web só existe com um SearXNG do lab configurado ([Pesquisa na web](PESQUISA-NA-WEB.md)).
 
 ## Sentinela (`core/sentinel.py`)
 O agente acordado. Estado em `<dados>/sentinel/`.

@@ -1,8 +1,8 @@
 """OSINT do Agente Zero: reunir e verificar informação pública sobre domínios, IPs, URLs e páginas.
 
 Princípios
-- Alvos: infraestrutura e publicações (domínio, IP público, URL). NÃO há busca por pessoas
-  (nome, CPF, telefone, perfis) — o projeto é de defesa e de verificação de fontes.
+- Alvos: infraestrutura e publicações (domínio, IP público, URL). A pesquisa de
+  pessoas e empresas fica em `people.py`, sempre dentro de um caso com motivo.
 - Fontes passivas e abertas, sem chave: DNS-over-HTTPS (Cloudflare), RDAP (registro), crt.sh
   (transparência de certificados), Shodan InternetDB (exposição), Internet Archive, Wikipédia.
   A consulta revela o ALVO a esses serviços — por isso a sessão pede liberação uma vez.
@@ -12,6 +12,7 @@ Princípios
 """
 from __future__ import annotations
 
+import codecs
 import hashlib
 import html
 import ipaddress
@@ -19,10 +20,12 @@ import json
 import os
 import re
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import requests
+from urllib3.exceptions import HTTPError
 
 from . import command_policy
 from .net_client import _PRIVATE
@@ -32,6 +35,17 @@ SOURCES = ("cloudflare-dns.com", "rdap.org", "crt.sh", "internetdb.shodan.io", "
            "web.archive.org", "wikipedia.org")
 USER_AGENT = "AgenteZero-OSINT/1.0 (uso defensivo; home-lab)"
 MAX_BODY = 600_000
+MAX_CERTS_BODY = 8_000_000            # domínios grandes têm respostas longas no crt.sh; cortar quebra o JSON
+MAX_REDIRECTS = 4
+_RTYPES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "MX": 15, "TXT": 16, "AAAA": 28, "DS": 43, "CAA": 257}
+MAX_SUBDOMAINS = 60
+# (trecho no MX ou TXT, serviço que o domínio usa)
+_SERVICES = (("google.com", "Google Workspace"), ("google-site-verification", "Google (verificação)"),
+             ("outlook.com", "Microsoft 365"), ("ms=ms", "Microsoft 365"), ("zoho", "Zoho"),
+             ("amazonses", "Amazon SES"), ("sendgrid", "SendGrid"), ("mailgun", "Mailgun"),
+             ("mcsv.net", "Mailchimp"), ("facebook-domain-verification", "Meta"),
+             ("atlassian-domain-verification", "Atlassian"), ("protonmail", "Proton Mail"),
+             ("mx.cloudflare.net", "Cloudflare Email Routing"))
 SECURITY_HEADERS = ("strict-transport-security", "content-security-policy", "x-frame-options",
                     "x-content-type-options", "referrer-policy", "permissions-policy")
 _DOMAIN = re.compile(r"(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}")
@@ -75,7 +89,8 @@ def kind(target: str) -> str:
         return "url" if "://" in raw and "/" in raw.split("://", 1)[1].strip("/") else "domain"
 
 
-def _get(url: str, *, accept: str = "application/json", timeout: int = 20, redirects: bool = False):
+def _get(url: str, *, accept: str = "application/json", timeout: int = 20, redirects: bool = False,
+         limit: int = MAX_BODY):
     host = (urlsplit(url).hostname or "").lower()
     if urlsplit(url).scheme != "https" or not any(host == s or host.endswith("." + s) for s in SOURCES):
         raise OsintError("Fonte não permitida.")
@@ -84,9 +99,9 @@ def _get(url: str, *, accept: str = "application/json", timeout: int = 20, redir
             s.trust_env = False
             r = s.get(url, timeout=(6, timeout), allow_redirects=redirects, stream=True,
                       headers={"Accept": accept, "User-Agent": USER_AGENT})
-            body = r.raw.read(MAX_BODY, decode_content=True)
+            body = r.raw.read(limit, decode_content=True)
             return r.status_code, body.decode(r.encoding or "utf-8", errors="replace"), r.url
-    except requests.RequestException as exc:
+    except (requests.RequestException, HTTPError) as exc:
         raise OsintError(f"Fonte indisponível agora ({type(exc).__name__}).") from exc
 
 
@@ -112,13 +127,15 @@ def _evidence(source: str, url: str) -> dict:
 def _doh(name: str, rtype: str) -> list[str]:
     data, _ = _json(f"https://cloudflare-dns.com/dns-query?name={quote(name)}&type={rtype}",
                     accept="application/dns-json")
-    return [str(a.get("data", "")).strip('"') for a in (data or {}).get("Answer", []) if a.get("data")]
+    # A resposta traz também os CNAME do caminho: só interessa o tipo pedido.
+    return [str(a["data"]).strip('"') for a in (data or {}).get("Answer", [])
+            if a.get("data") and a.get("type") == _RTYPES[rtype]]
 
 
 def dns_records(target: str) -> dict:
     """Registros DNS públicos e postura de e-mail (SPF/DMARC) de um domínio."""
     d = domain(target)
-    records = {t: _doh(d, t) for t in ("A", "AAAA", "MX", "NS", "TXT", "CAA")}
+    records = {t: _doh(d, t) for t in ("A", "AAAA", "MX", "NS", "TXT", "CAA", "SOA")}
     dmarc = [t for t in _doh("_dmarc." + d, "TXT") if "v=dmarc1" in t.lower()]
     spf = [t.replace('" "', "") for t in records["TXT"] if t.lower().startswith("v=spf1")]
     findings = []
@@ -133,8 +150,13 @@ def dns_records(target: str) -> dict:
             findings.append("DMARC em p=none: só monitora, não bloqueia falsificação")
     if not records["CAA"]:
         findings.append("sem CAA: qualquer autoridade pode emitir certificado para o domínio")
+    clues = " ".join(records["MX"] + records["TXT"]).lower()
+    services = list(dict.fromkeys(name for clue, name in _SERVICES if clue in clues))
     return {"target": d, "records": {k: v[:20] for k, v in records.items() if v},
             "spf": spf[:1], "dmarc": dmarc[:1], "findings": findings,
+            "dnssec": bool(_doh(d, "DS")),
+            "mta_sts": any(t.lower().startswith("v=stsv1") for t in _doh("_mta-sts." + d, "TXT")),
+            "services": services,
             **_evidence("Cloudflare DNS-over-HTTPS", f"https://cloudflare-dns.com/dns-query?name={d}")}
 
 
@@ -200,7 +222,7 @@ def certs(target: str) -> dict:
     """Nomes (subdomínios) que já apareceram em certificados emitidos para o domínio (crt.sh)."""
     d = domain(target)
     url = f"https://crt.sh/?q=%25.{quote(d)}&output=json"
-    data, _ = _json(url, timeout=45)
+    data, _ = _json(url, timeout=45, limit=MAX_CERTS_BODY)
     names: dict[str, str] = {}
     issuers: dict[str, int] = {}
     for row in data or []:
@@ -209,7 +231,7 @@ def certs(target: str) -> dict:
             issuers[issuer.group(1).strip('"')] = issuers.get(issuer.group(1).strip('"'), 0) + 1
         for name in str(row.get("name_value", "")).lower().split("\n"):
             name = name.strip().lstrip("*.")
-            if name.endswith(d) and _DOMAIN.fullmatch(name):
+            if (name == d or name.endswith("." + d)) and _DOMAIN.fullmatch(name):
                 seen = str(row.get("not_before", ""))[:10]
                 names[name] = max(names.get(name, ""), seen)
     ordered = sorted(names.items(), key=lambda kv: kv[1], reverse=True)
@@ -219,6 +241,38 @@ def certs(target: str) -> dict:
             "names": [{"name": n, "last_cert": when} for n, when in ordered[:80]],
             "interesting": interesting[:25], "issuers": dict(sorted(issuers.items(), key=lambda kv: -kv[1])[:6]),
             **_evidence("crt.sh (Certificate Transparency)", url)}
+
+
+def _lookup(name: str) -> dict:
+    addresses = _doh(name, "A") or _doh(name, "AAAA")
+    alias = [] if addresses else _doh(name, "CNAME")
+    return {"name": name, "ips": addresses[:4], "alias": alias[0].rstrip(".") if alias else None}
+
+
+def subdomains(target: str) -> dict:
+    """Subdomínios vistos em certificados que ainda respondem no DNS, e apontamentos quebrados."""
+    found = certs(target)
+    names = [n["name"] for n in found["names"] if n["name"] != found["target"]][:MAX_SUBDOMAINS]
+    rows, failed = [], 0
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for job in [pool.submit(_lookup, name) for name in names]:
+            try:
+                rows.append(job.result())
+            except OsintError:
+                failed += 1
+    active = [{"name": r["name"], "ips": r["ips"]} for r in rows if r["ips"]]
+    broken = [{"name": r["name"], "alias": r["alias"]} for r in rows if not r["ips"] and r["alias"]]
+    internal = [r["name"] for r in active if any(ipaddress.ip_address(ip).is_private for ip in r["ips"])]
+    findings = []
+    if broken:
+        findings.append(f"{len(broken)} subdomínio(s) apontam para um nome que não resolve: confirme se o serviço "
+                        "de destino foi cancelado, porque outra pessoa pode assumi-lo")
+    if internal:
+        findings.append("DNS público revela IP interno: " + ", ".join(internal[:5]))
+    return {"target": found["target"], "names_total": found["names_total"], "checked": len(names),
+            "active_total": len(active), "active": active[:40], "broken_alias": broken[:15],
+            "lookup_failed": failed, "findings": findings,
+            **_evidence("crt.sh + Cloudflare DNS-over-HTTPS", found["url"])}
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +342,8 @@ def wiki(query: str, lang: str = "pt") -> dict:
 # ---------------------------------------------------------------------------
 # Contato direto com o alvo (um GET comum)
 # ---------------------------------------------------------------------------
-def _direct(url: str, limit: int = MAX_BODY):
+def _public_url(url: str) -> str:
+    """Só http(s) para um domínio público que resolve apenas para IPs públicos."""
     parts = urlsplit(url if "://" in url else "https://" + url)
     if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
         raise OsintError("URL inválida.")
@@ -299,26 +354,53 @@ def _direct(url: str, limit: int = MAX_BODY):
         raise OsintError("Não consegui resolver o endereço.") from exc
     if any(not ipaddress.ip_address(a).is_global for a in addresses):
         raise OsintError("O endereço aponta para rede privada; não acesso.")
+    return parts.geturl()
+
+
+def _direct(url: str, limit: int = MAX_BODY):
+    """GET comum. Cada redirecionamento é validado ANTES de ser seguido."""
+    current, history = _public_url(url), []
     try:
         with requests.Session() as s:
             s.trust_env = False
-            s.max_redirects = 4
-            r = s.get(parts.geturl(), timeout=(6, 20), allow_redirects=True, stream=True,
-                      headers={"User-Agent": "Mozilla/5.0 (compatible; AgenteZero-OSINT/1.0)",
-                               "Accept": "text/html,*/*;q=0.5", "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.5"})
-            final_host = urlsplit(r.url).hostname or ""
-            if any(not ipaddress.ip_address(i[4][0]).is_global for i in socket.getaddrinfo(final_host, None)):
-                raise OsintError("O redirecionamento aponta para rede privada.")
+            while True:
+                r = s.get(current, timeout=(6, 20), allow_redirects=False, stream=True,
+                          headers={"User-Agent": "Mozilla/5.0 (compatible; AgenteZero-OSINT/1.0)",
+                                   "Accept": "text/html,*/*;q=0.5", "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.5"})
+                if not r.is_redirect:
+                    break
+                r.close()
+                history.append(r)
+                if len(history) > MAX_REDIRECTS:
+                    raise OsintError("Redirecionamentos demais.")
+                current = _public_url(urljoin(current, r.headers["location"]))
             body = r.raw.read(limit, decode_content=True)
+            r.history = history
             return r, body
-    except requests.RequestException as exc:
+    except (requests.RequestException, HTTPError) as exc:
         raise OsintError(f"O site não respondeu ({type(exc).__name__}).") from exc
+
+
+def _charset(content_type: str, body: bytes) -> str:
+    """Codificação declarada no cabeçalho ou na página; sem declaração, UTF-8 se o conteúdo for válido."""
+    found = re.search(r"charset=[\"']?([\w-]+)", content_type or "", re.I) or \
+        re.search(r"charset=[\"']?([\w-]+)", body[:4096].decode("latin-1"), re.I)
+    if found:
+        try:
+            return codecs.lookup(found.group(1)).name
+        except LookupError:
+            pass
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(body)      # tolera um caractere cortado no fim
+        return "utf-8"
+    except UnicodeDecodeError:
+        return "cp1252"
 
 
 def _text(body: bytes, encoding: str | None) -> tuple[str, str]:
     raw = body.decode(encoding or "utf-8", errors="replace")
     title = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
-    clean = re.sub(r"(?is)<(script|style|noscript|svg|head)[^>]*>.*?</\1>", " ", raw)
+    clean = re.sub(r"(?is)<(script|style|noscript|svg|head)\b[^>]*>.*?</\1>", " ", raw)
     clean = re.sub(r"(?s)<[^>]+>", " ", clean)
     clean = re.sub(r"\s+", " ", html.unescape(clean)).strip()
     return html.unescape(title.group(1)).strip()[:200] if title else "", clean
@@ -328,7 +410,7 @@ def http_profile(url: str) -> dict:
     """Perfil de um site: redirecionamentos, servidor, cabeçalhos de segurança e título. Um GET comum."""
     r, body = _direct(url, 200_000)
     headers = {k.lower(): v for k, v in r.headers.items()}
-    title, _ = _text(body, r.encoding)
+    title, _ = _text(body, _charset(headers.get("content-type", ""), body))
     missing = [h for h in SECURITY_HEADERS if h not in headers]
     findings = []
     if urlsplit(r.url).scheme != "https":
@@ -348,13 +430,19 @@ def http_profile(url: str) -> dict:
             **_evidence("consulta direta ao site", r.url)}
 
 
+def read_page(url: str) -> tuple[requests.Response, bytes, str, str]:
+    """(resposta, corpo, título, texto) de uma página pública de texto."""
+    r, body = _direct(url)
+    content_type = r.headers.get("content-type", "text/html").lower()
+    if "html" not in content_type and "text" not in content_type:
+        raise OsintError("O endereço não devolveu uma página de texto.")
+    title, text = _text(body, _charset(content_type, body))
+    return r, body, title, text
+
+
 def fetch(url: str, find: str = "") -> dict:
     """Lê o texto de uma página pública para conferir uma informação na fonte. Guarda o hash do conteúdo."""
-    r, body = _direct(url)
-    if "html" not in r.headers.get("content-type", "text/html").lower() and \
-            "text" not in r.headers.get("content-type", "").lower():
-        raise OsintError("O endereço não devolveu uma página de texto.")
-    title, text = _text(body, r.encoding)
+    r, body, title, text = read_page(url)
     result = {"target": url, "final_url": r.url, "status": r.status_code, "title": title,
               "chars_total": len(text), "sha256": hashlib.sha256(body).hexdigest(),
               **_evidence("leitura direta da página", r.url)}

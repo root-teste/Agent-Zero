@@ -9,7 +9,7 @@
 ## Destaques
 
 - **Privacidade por padrão:** inferência local, API só em loopback e nenhum envio a serviços de nuvem sem configuração explícita.
-- **Agente com ferramentas:** 101 ferramentas em 19 categorias (nós do lab, rede, OSINT, memória, arquivos, tela, voz, Paperclip, entre outras), com chamada nativa de ferramentas do Ollama e reserva em modo JSON.
+- **Agente com ferramentas:** 114 ferramentas em 19 categorias (nós do lab, rede, OSINT, memória, arquivos, tela, voz, Paperclip, entre outras), com chamada nativa de ferramentas do Ollama e reserva em modo JSON.
 - **Segurança operacional:** cada comando é classificado como leitura, mudança ou destrutivo; mudanças exigem confirmação, escopos de varredura são limitados por rede e respostas de erro nunca expõem detalhes internos.
 - **Memória de longo prazo:** fatos com origem e idade, compactação de conversas e recuperação por relevância, persistidos em SQLite.
 - **Base de conhecimento:** leitura de um vault Obsidian como fonte de contexto, sempre só leitura.
@@ -118,7 +118,7 @@ Toda a configuração vem de variáveis de ambiente; o modelo comentado está em
 |---|---|
 | Nós do lab | `node.health`, `node.exec`, `node.audit`, `node.logs`, `node.fix` |
 | Rede | `net.check`, `network.inventory`, `http.request`, `lab.sweep`, `lab.changes` |
-| Segurança | `pentest.scan` (escopo limitado), `osint.dossier` e mais 10 ferramentas OSINT |
+| Segurança | `pentest.scan` (escopo limitado), `osint.dossier` e mais 12 ferramentas OSINT |
 | Conhecimento | `brain.search`, `files.search`, `files.read`, `memory.recall`, `memory.learn` |
 | Serviços | Monitores de saúde de aplicações self-hosted, Wazuh (leitura), Paperclip |
 | Interface | `screen.describe`, `screen.shot`, `input.*` (X11/Windows), voz local |
@@ -167,6 +167,8 @@ Agent-Zero/
 - [Busca por significado na memória](docs/BUSCA-POR-SIGNIFICADO.md)
 - [Escopo, memória e ações](docs/SEGURANCA-ESCOPO-E-ACOES.md)
 - [OSINT, sentinela e diagnóstico](docs/OSINT-E-SENTINELA.md)
+- [Pesquisa na web](docs/PESQUISA-NA-WEB.md)
+- [OSINT de pessoas, empresas e fotos](docs/OSINT-DE-PESSOAS.md)
 - [Fiabilidade da fila e do banco](docs/FIABILIDADE-INTERNA.md)
 - [Triagem de incidentes](docs/TRIAGEM-DE-INCIDENTES.md)
 - [Wazuh em modo leitura](docs/WAZUH-LEITURA.md)

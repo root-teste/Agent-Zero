@@ -1,0 +1,15 @@
+# Só o que muda em relação ao padrão do SearXNG.
+use_default_settings: true
+
+general:
+  instance_name: "Busca do lab"
+
+search:
+  default_lang: "pt-BR"
+  formats:
+    - html
+    - json        # o Agente Zero lê os resultados em JSON
+
+server:
+  limiter: false          # uso interno; nunca publicar este serviço na internet
+  public_instance: false
