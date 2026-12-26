@@ -95,6 +95,12 @@ def test_proper_name_is_kept_in_any_case(db, question):
     assert [i["id"] for i in knowledge.recall(db, question)["items"]] == [item]
 
 
+def test_name_seen_only_at_sentence_start_is_kept(db):
+    item = add(db, "Cryptomator: cofre usado com a placa de vídeo antiga.")[0]
+    semantic.sync(db)
+    assert [i["id"] for i in knowledge.recall(db, "backup do cryptomator")["items"]] == [item]
+
+
 def test_common_noun_is_not_a_name(db):
     add(db, "Capital de giro cobre a placa de vídeo.", "A capital de giro da RTX é revista em janeiro.")
     semantic.sync(db)

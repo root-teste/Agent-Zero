@@ -35,6 +35,9 @@ RECALL_TOKEN_BUDGET = 900
 # ainda entra por volta da 4ª posição, mesmo com muitos itens parecidos em significado.
 RRF_K = 10
 WORDS_WEIGHT = 0.8
+# Folga do filtro de assunto para acertos só por palavra. Medida na memória real: com 0, nomes escritos em
+# minúsculas (curl, rclone) somem; perder um fato guardado é pior do que trazer um item a mais.
+WORDS_SLACK = 0.1
 NAME_SAMPLE = 100              # itens lidos por palavra para decidir se ela é um nome próprio
 NAME_SHARE = 0.8               # parte das ocorrências, no meio de frases, com maiúscula
 # Palavras de ligação e de pergunta: casam com quase tudo e não dizem o assunto. Já sem acentos (ver _norm).
@@ -226,8 +229,10 @@ def remember(db, body: str, kind: str = "fact", tags=None, importance: int = 3, 
 # Recuperação
 # ---------------------------------------------------------------------------
 def _is_name(db, word: str) -> bool:
-    """A palavra é usada na memória como nome próprio? Vale também quando a pergunta vem em minúsculas."""
-    seen = capital = 0
+    """A palavra é usada na memória como nome próprio? Vale também quando a pergunta vem em minúsculas.
+
+    Palavra que só aparece em início de frase conta como nome: a maiúscula ali não prova nem desmente."""
+    seen = capital = starts = 0
     rows = db.execute(text("SELECT k.text FROM knowledge_fts JOIN knowledge_items k ON k.id = knowledge_fts.rowid "
                            "WHERE knowledge_fts MATCH :q LIMIT :lim"),
                       {"q": f'text : "{word}"', "lim": NAME_SAMPLE}).scalars()
@@ -237,10 +242,11 @@ def _is_name(db, word: str) -> bool:
         for match in re.finditer(rf"\b{re.escape(word)}\b", plain, re.IGNORECASE):
             before = plain[:match.start()].rstrip(" \t\"'`*_([")
             if not before or before[-1] in ".!?:;\n•-–—":
-                continue      # início de frase tem maiúscula de qualquer forma
+                starts += 1
+                continue
             seen += 1
             capital += match.group()[0].isupper()
-    return bool(seen) and capital / seen >= NAME_SHARE
+    return capital / seen >= NAME_SHARE if seen else starts > 0
 
 
 def _on_topic(db, query: str, lexical: list, similarity: dict) -> list:
@@ -253,7 +259,7 @@ def _on_topic(db, query: str, lexical: list, similarity: dict) -> list:
     kept = []
     for row in lexical:
         digest, score = similarity.get(row.id, (None, 0.0))
-        if digest != semantic_index.text_hash(row.text) or score >= settings.SEMANTIC_MIN_SCORE:
+        if digest != semantic_index.text_hash(row.text) or score >= settings.SEMANTIC_MIN_SCORE - WORDS_SLACK:
             kept.append(row)
             continue
         if names is None:

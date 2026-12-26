@@ -31,7 +31,7 @@ Em 26/12/2026, com `bge-m3` no processador, limite 0,5, 56 fatos fictícios em p
 |---|---|---|---|
 | Fato certo entre os 8, em 36 perguntas | 6 | 28 | 28 |
 | Nomes exatos (máquina, porta, serviço), em 8 | 8 | 8 | 8 |
-| Itens trazidos por 24 perguntas sem relação | 29 | 38 | 13 |
+| Itens trazidos por 24 perguntas sem relação | 29 | 38 | 15 |
 
 É uma amostra pequena e escrita junto com o código; confira com `compare` na sua memória. O `qwen3-embedding:0.6b` ocupa metade do disco, mas acertou menos.
 
@@ -44,4 +44,4 @@ Em 26/12/2026, com `bge-m3` no processador, limite 0,5, 56 fatos fictícios em p
 - Se o modelo falhar, a busca responde só por palavras e tenta de novo após 60 segundos.
 - As listas são combinadas pela posição de cada item (reciprocal rank fusion); a importância serve de desempate.
 - Palavras de ligação e de pergunta ("como", "está", "para") não contam na busca por palavras, com ou sem vetores.
-- Um item achado só por palavra precisa de semelhança mínima de `SEMANTIC_MIN_SCORE`. Ficam isentos os itens ainda sem vetor e os que contêm um nome pedido: termo com dígito, como `hp7550`, ou nome próprio, como Grafana. Nome próprio é a palavra que, no meio das frases da memória, aparece com maiúscula em pelo menos 80% das vezes; a pergunta pode vir em minúsculas.
+- Um item achado só por palavra precisa de semelhança mínima de `SEMANTIC_MIN_SCORE` menos 0,1. Ficam isentos os itens ainda sem vetor e os que contêm um nome pedido: termo com dígito, como `hp7550`, ou nome próprio, como Grafana. Nome próprio é a palavra que, no meio das frases da memória, aparece com maiúscula em pelo menos 80% das vezes, ou que só aparece em início de frase; a pergunta pode vir em minúsculas.
