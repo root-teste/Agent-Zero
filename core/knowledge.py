@@ -2,7 +2,8 @@
 
 Fluxo:
   conversa (bruta, em system.db) --compact--> itens atômicos (fato/procedimento) + 1 episódio
-  recall(query)  -> top-k por FTS5 (bm25) + importância/uso, dentro de um orçamento de tokens
+  recall(query)  -> top-k por FTS5 (bm25) + importância/uso, combinado com a busca por significado
+                    (semantic.py, opcional), dentro de um orçamento de tokens
   cost_report()  -> quanto isso ocupa (disco), quanto custa em contexto (tokens) e projeção
   maintain()     -> re-tier (hot/warm/cold); frios sem uso vão para arquivo .jsonl.gz
 
@@ -19,7 +20,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, text
 
-from . import command_policy, local_model, models
+from . import command_policy, local_model, models, semantic as semantic_index
 from .clock import utc_now
 from .runtime_paths import data_directory
 
@@ -28,6 +29,7 @@ ROW_OVERHEAD_BYTES = 180       # linha SQLite + índice FTS por item (aprox.)
 MAX_ITEMS_PER_COMPACT = 24
 MAX_ITEM_CHARS = 600
 RECALL_TOKEN_BUDGET = 900
+RRF_K = 60                     # fusão por posição (reciprocal rank fusion): dispensa comparar bm25 com cosseno
 KINDS = ("fact", "procedure", "episode", "summary")
 
 EXTRACT_PROMPT = (
@@ -208,7 +210,29 @@ def remember(db, body: str, kind: str = "fact", tags=None, importance: int = 3, 
 # ---------------------------------------------------------------------------
 # Recuperação
 # ---------------------------------------------------------------------------
-def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, touch: bool = True) -> dict:
+def _fuse(db, query: str, lexical: list, k: int) -> list | None:
+    """Junta a lista por palavras com a lista por significado. None = significado indisponível."""
+    hits = semantic_index.search(query, k * 3)
+    if hits is None:
+        return None
+    known = {r.id: r for r in lexical}
+    new = [item_id for item_id, _, _ in hits if item_id not in known]
+    if new:
+        known.update((r.id, r) for r in db.execute(text(
+            "SELECT id, kind, text, importance, uses, source_refs, created_at FROM knowledge_items WHERE id IN (%s)"
+            % ",".join(str(int(i)) for i in new))).all())
+    current = [known[item_id] for item_id, digest, _ in hits
+               if item_id in known and semantic_index.text_hash(known[item_id].text) == digest]
+    points: dict[int, float] = {}
+    for ranking in (lexical, current):
+        for position, row in enumerate(ranking):
+            points[row.id] = points.get(row.id, 0.0) + 1 / (RRF_K + position + 1)
+    # A importância só desempata: vale no máximo cerca de uma posição na lista.
+    return sorted((known[i] for i in points), key=lambda r: -(points[r.id] + 0.00005 * r.importance))
+
+
+def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, touch: bool = True,
+           semantic: bool = True) -> dict:
     q = _fts_query(query)
     rows = []
     if q and _fts_available(db):
@@ -223,6 +247,9 @@ def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, 
                                "FROM knowledge_items "
                                "WHERE lower(text) LIKE :l LIMIT :lim"), {"l": like, "lim": k * 3}).all()
     ranked = sorted(rows, key=lambda r: (r.score or 0) - 0.4 * r.importance - 0.1 * min(r.uses, 10))
+    fused = _fuse(db, query, ranked, k) if semantic else None
+    if fused is not None:
+        ranked = fused
     picked, used = [], 0
     for r in ranked:
         t = tokens(len(r.text))
@@ -234,7 +261,8 @@ def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, 
         db.execute(text("UPDATE knowledge_items SET uses = uses + 1, last_used = :now WHERE id IN (%s)"
                         % ",".join(str(int(p["id"])) for p in picked)), {"now": utc_now()})
         db.commit()
-    return {"items": picked, "context_tokens": used, "budget": token_budget}
+    return {"items": picked, "context_tokens": used, "budget": token_budget,
+            "search": "palavras" if fused is None else "palavras + significado"}
 
 
 def _provenance(source_refs, created_at) -> dict:
