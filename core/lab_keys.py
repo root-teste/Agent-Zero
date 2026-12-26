@@ -17,7 +17,8 @@ import sys
 
 from . import private_connections
 
-NAMES = ("PAPERCLIP_API_KEY", "NINEROUTER_API_KEY")
+NAMES = ("PAPERCLIP_API_KEY", "NINEROUTER_API_KEY", "PORTAL_TRANSPARENCIA_KEY", "INSTAGRAM_TOKEN",
+         "GOOGLE_VISION_KEY")
 _VAULT = "lab_keys"
 
 

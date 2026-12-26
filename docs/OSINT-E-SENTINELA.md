@@ -3,8 +3,8 @@
 Implementado em 16/11/2026. Testes: `tests/test_osint_sentinel.py`. Suíte 555 ✔. Régua `python -m core.agent_eval`: 24/24 (3 rodadas).
 
 ## OSINT (`core/osint.py`)
-Reúne e verifica informação **pública** sobre domínios, IPs públicos, URLs e páginas. Não há busca por pessoas
-(nome, CPF, telefone, perfis). Alvos da rede própria são recusados (para eles: `node.audit`, `net.check`).
+Reúne e verifica informação **pública** sobre domínios, IPs públicos, URLs e páginas. Pessoas e empresas têm guia próprio:
+[OSINT de pessoas](OSINT-DE-PESSOAS.md). Alvos da rede própria são recusados (para eles: `node.audit`, `net.check`).
 
 | ferramenta | o que traz | fonte |
 |---|---|---|

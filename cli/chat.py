@@ -90,7 +90,7 @@ def _ask_confirm(request: dict) -> bool:
                 f"{request.get('tool')} {json.dumps(request.get('args'), ensure_ascii=False)[:200]}).\n"
                 "O alvo da consulta fica visível para Cloudflare DNS, RDAP, crt.sh, Shodan InternetDB, Internet "
                 "Archive e, em osint.site/fetch, para o próprio site. Pesquisas na web também vão para os "
-                "buscadores e para as páginas lidas. Liberar até fechar esta janela?")
+                "buscadores e para as páginas lidas; as de pessoas, para as fontes do caso. Liberar até fechar esta janela?")
     elif request.get("tool") == "node.fix":
         plan = request.get("plan") or {}
         steps = "\n".join(f"  $ {' '.join(s)}" for s in plan.get("steps", []))

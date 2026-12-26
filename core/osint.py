@@ -1,8 +1,8 @@
 """OSINT do Agente Zero: reunir e verificar informação pública sobre domínios, IPs, URLs e páginas.
 
 Princípios
-- Alvos: infraestrutura e publicações (domínio, IP público, URL). NÃO há busca por pessoas
-  (nome, CPF, telefone, perfis) — o projeto é de defesa e de verificação de fontes.
+- Alvos: infraestrutura e publicações (domínio, IP público, URL). A pesquisa de
+  pessoas e empresas fica em `people.py`, sempre dentro de um caso com motivo.
 - Fontes passivas e abertas, sem chave: DNS-over-HTTPS (Cloudflare), RDAP (registro), crt.sh
   (transparência de certificados), Shodan InternetDB (exposição), Internet Archive, Wikipédia.
   A consulta revela o ALVO a esses serviços — por isso a sessão pede liberação uma vez.
