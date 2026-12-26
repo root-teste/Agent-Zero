@@ -31,7 +31,7 @@ class Settings:
     SEMANTIC_MEMORY_ENABLED = os.getenv("AGENT_ZERO_ENABLE_SEMANTIC_MEMORY", "false").lower() == "true"
     OLLAMA_EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL", "bge-m3")
     OLLAMA_EMBED_CPU = os.getenv("OLLAMA_EMBED_CPU", "true").lower() == "true"
-    SEMANTIC_MIN_SCORE = max(0.0, min(float(os.getenv("SEMANTIC_MIN_SCORE", "0.45")), 1.0))
+    SEMANTIC_MIN_SCORE = max(0.0, min(float(os.getenv("SEMANTIC_MIN_SCORE", "0.5")), 1.0))
     OBSERVATION_ENABLED = os.getenv("AGENT_ZERO_ENABLE_OBSERVATION", "false").lower() == "true"
     OBSERVATION_WHISPER_PYTHON = os.getenv("OBSERVATION_WHISPER_PYTHON", "")
     SPEECH_ENABLED = os.getenv("AGENT_ZERO_ENABLE_SPEECH", "false").lower() == "true"

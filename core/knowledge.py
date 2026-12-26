@@ -22,6 +22,7 @@ from sqlalchemy import func, select, text
 
 from . import command_policy, local_model, models, semantic as semantic_index
 from .clock import utc_now
+from .config import settings
 from .runtime_paths import data_directory
 
 CHARS_PER_TOKEN = 4.0          # estimativa; PT-BR fica ~3.6–4.2 no qwen
@@ -34,6 +35,17 @@ RECALL_TOKEN_BUDGET = 900
 # ainda entra por volta da 4ª posição, mesmo com muitos itens parecidos em significado.
 RRF_K = 10
 WORDS_WEIGHT = 0.8
+# Um acerto só por palavra ("capital" em "capital de giro") precisa de semelhança mínima para entrar: o limite
+# da busca por significado menos esta folga.
+WORDS_SLACK = 0.1
+# Palavras de ligação e de pergunta: casam com quase tudo e não dizem o assunto. Já sem acentos (ver _norm).
+STOPWORDS = frozenset("""
+    a ao aos aquela aquele aquilo as ate cada com como cujo da das de dela dele deles depois do dos e ela elas ele eles
+    em entre era essa essas esse esses esta estao estar estas estava este estes estou eu foi foram ha isso isto ja la lhe
+    mais mas me mesmo meu meus minha minhas muito muita na nao nas nem no nos nossa nosso num numa o onde os ou para pela
+    pelas pelo pelos por porque posso pode podem pra qual quais quando quanta quantas quanto quantos que quem sao se sem
+    ser sera seu seus sim so sobre sou sua suas tambem tem tenho ter teu tua tudo um uma umas uns vai voce voces vou
+""".split())
 KINDS = ("fact", "procedure", "episode", "summary")
 
 EXTRACT_PROMPT = (
@@ -75,7 +87,7 @@ def _fts_available(db) -> bool:
 
 
 def _fts_query(query: str) -> str | None:
-    words = [w for w in re.findall(r"\w+", _norm(query)) if len(w) > 2][:12]
+    words = [w for w in re.findall(r"\w+", _norm(query)) if len(w) > 2 and w not in STOPWORDS][:12]
     return " OR ".join(f'"{w}"' for w in words) if words else None
 
 
@@ -214,11 +226,24 @@ def remember(db, body: str, kind: str = "fact", tags=None, importance: int = 3, 
 # ---------------------------------------------------------------------------
 # Recuperação
 # ---------------------------------------------------------------------------
+def _on_topic(query: str, row, indexed: tuple | None) -> bool:
+    """O item achado por palavra trata do assunto? Na dúvida (ainda sem vetor válido), fica."""
+    if indexed is None or indexed[0] != semantic_index.text_hash(row.text):
+        return True
+    if indexed[1] >= settings.SEMANTIC_MIN_SCORE - WORDS_SLACK:
+        return True
+    # Nome de máquina, porta ou modelo (tem dígito) é pedido exato: vale mesmo num texto longo sobre outra coisa.
+    body = set(_norm(row.text).split())
+    return any(len(w) > 2 and any(c.isdigit() for c in w) and w in body for w in _norm(query).split())
+
+
 def _fuse(db, query: str, lexical: list, k: int) -> list | None:
     """Junta a lista por palavras com a lista por significado. None = significado indisponível."""
-    hits = semantic_index.search(query, k * 3)
-    if hits is None:
+    found = semantic_index.search(query, k * 3, also=[r.id for r in lexical])
+    if found is None:
         return None
+    hits, similarity = found
+    lexical = [r for r in lexical if _on_topic(query, r, similarity.get(r.id))]
     known = {r.id: r for r in lexical}
     new = [item_id for item_id, _, _ in hits if item_id not in known]
     if new:

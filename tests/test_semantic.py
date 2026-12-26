@@ -67,6 +67,27 @@ def test_exact_word_match_survives_many_similar_items(db):
     assert exact in ids and len(ids) == 6
 
 
+def test_common_words_do_not_match(db):
+    add(db, "O Grafana é o painel que mostra como está a rede.")
+    for semantic_search in (False, True):
+        assert not knowledge.recall(db, "como é que está?", semantic=semantic_search)["items"]
+
+
+def test_word_match_about_another_subject_is_dropped(db):
+    giro, backup = add(db, "A capital de giro cobre a placa de vídeo nova.", "O backup da capital roda às 3h.")
+    question = "backup da capital"
+    # Sem vetores ainda, vale o acerto por palavra; com eles, só fica o que trata do assunto.
+    assert {i["id"] for i in knowledge.recall(db, question)["items"]} == {giro, backup}
+    semantic.sync(db)
+    assert [i["id"] for i in knowledge.recall(db, question)["items"]] == [backup]
+
+
+def test_identifier_with_digits_is_kept_even_when_text_is_about_something_else(db):
+    item = add(db, "A placa de vídeo nova foi para o hp7550.")[0]
+    semantic.sync(db)
+    assert [i["id"] for i in knowledge.recall(db, "backup do hp7550")["items"]] == [item]
+
+
 def test_disabled_keeps_word_search_and_never_calls_model(db, monkeypatch):
     add(db, "O Grafana usa a porta 3000.")
     monkeypatch.setattr(settings, "SEMANTIC_MEMORY_ENABLED", False)

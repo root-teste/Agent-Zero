@@ -25,14 +25,15 @@ Se vierem itens sem relação, suba `SEMANTIC_MIN_SCORE`; se faltarem, baixe. O 
 
 ## Medição
 
-Em 26/12/2026, com `bge-m3` no processador, 40 fatos fictícios em português e 36 perguntas (a maioria sem repetir as palavras do fato):
+Em 26/12/2026, com `bge-m3` no processador, limite 0,5, 56 fatos fictícios em português (alguns escritos para confundir, como "capital de giro") e 8 resultados por pergunta:
 
-| | Só palavras | Palavras + significado |
-|---|---|---|
-| Fato certo em 1º | 4 de 36 | 24 de 36 |
-| Fato certo entre os 6 primeiros | 6 de 36 | 31 de 36 |
+| | Só palavras, antes | Primeira versão | Com filtro de assunto |
+|---|---|---|---|
+| Fato certo entre os 8, em 36 perguntas | 6 | 28 | 28 |
+| Nomes exatos (máquina, porta, serviço), em 8 | 8 | 8 | 8 |
+| Itens trazidos por 24 perguntas sem relação | 29 | 38 | 15 |
 
-Em 8 perguntas sem relação com a memória, vieram 11 itens no total, contra 6 só por palavras. É uma amostra pequena e escrita junto com o código; confira com `compare` na sua memória. O `qwen3-embedding:0.6b` ocupa metade do disco, mas acertou menos.
+É uma amostra pequena e escrita junto com o código; confira com `compare` na sua memória. O `qwen3-embedding:0.6b` ocupa metade do disco, mas acertou menos.
 
 ## Como funciona
 
@@ -42,3 +43,5 @@ Em 8 perguntas sem relação com a memória, vieram 11 itens no total, contra 6 
 - Um vetor só vale para o texto exato que o gerou. Itens editados ou apagados nunca voltam por um vetor antigo.
 - Se o modelo falhar, a busca responde só por palavras e tenta de novo após 60 segundos.
 - As listas são combinadas pela posição de cada item (reciprocal rank fusion); a importância serve de desempate.
+- Palavras de ligação e de pergunta ("como", "está", "para") não contam na busca por palavras, com ou sem vetores.
+- Um item achado só por palavra precisa de semelhança mínima de `SEMANTIC_MIN_SCORE` menos 0,1. Ficam isentos os itens ainda sem vetor e os que contêm um termo com dígito da pergunta, como `hp7550`.

@@ -190,8 +190,11 @@ def _load() -> dict:
     return _cache
 
 
-def search(query: str, limit: int) -> list[tuple[int, str, float]] | None:
-    """[(id do item, hash do texto indexado, semelhança)], ou None se a busca por significado não está disponível."""
+def search(query: str, limit: int, also: list[int] = ()) -> tuple[list, dict] | None:
+    """(itens parecidos, semelhança dos itens `also`), ou None se a busca por significado não está disponível.
+
+    Itens parecidos: [(id, hash do texto indexado, semelhança)]. `also` devolve {id: (hash, semelhança)} dos
+    itens pedidos que têm vetor, mesmo abaixo do limite."""
     global _retry_at
     query = query.strip()[:MAX_QUERY_CHARS]
     if not enabled() or not query or monotonic() < _retry_at:
@@ -214,8 +217,11 @@ def search(query: str, limit: int) -> list[tuple[int, str, float]] | None:
         logger.warning("Índice de significado ilegível: %s", type(exc).__name__)
         return None
     order = np.argsort(-scores)[:limit]
-    return [(index["ids"][i], index["hashes"][i], float(scores[i])) for i in order
-            if scores[i] >= settings.SEMANTIC_MIN_SCORE]
+    wanted = set(also)
+    return ([(index["ids"][i], index["hashes"][i], float(scores[i])) for i in order
+             if scores[i] >= settings.SEMANTIC_MIN_SCORE],
+            {item_id: (index["hashes"][i], float(scores[i])) for i, item_id in enumerate(index["ids"])
+             if item_id in wanted})
 
 
 def main(argv: list[str]) -> int:
