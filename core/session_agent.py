@@ -24,7 +24,7 @@ from typing import Any, Callable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import (cloud_model, command_policy, database, desktop, diagnostics, file_tools, knowledge, lab_tools,
-               net_probe, osint, sentinel, local_model, models, net_client, web_search,
+               net_probe, osint, sentinel, local_model, models, net_client, photo_meta, web_search,
                network_memory, node_router, nodes, paperclip_client, tools as core_tools)
 from . import node_ssh
 from .clock import utc_now
@@ -353,7 +353,8 @@ BASE_TOOLS = ("node.health", "lab.sweep", "node.audit", "node.logs", "node.exec"
 # (palavras no pedido) -> ferramentas extras. Nome terminado em "." vale como prefixo.
 TOPIC_TOOLS = [
     (("osint", "domínio", "dominio", "whois", "subdom", "exposi", "exposto", "reputa", "investig", "dossi",
-      "verifi", "confira", "fonte", "pesquis", "internet", "na web", "notícia", "noticia", "site", "página", "pagina", "wayback", "shodan", "registr", ".com", ".br",
+      "verifi", "confira", "fonte", "pesquis", "internet", "na web", "notícia", "noticia",
+      "foto", "imagem", "metadad", "exif", "site", "página", "pagina", "wayback", "shodan", "registr", ".com", ".br",
       ".net", ".org", "http", "wikip", "é verdade", "e verdade", "fato"), ("osint.",)),
     (("espere", "esperar", "aguard", "vigi", "acord", "alerta", "avise", "quando chegar", "fique de olho",
       "monitor", "caixa de entrada", "inbox", "mudou", "mudança", "mudanca", "desde"),
@@ -466,6 +467,11 @@ def build_tools() -> dict[str, Tool]:
              lambda s, a: osint.whois(a.target)),
         Tool("osint.certs", "subdomínios vistos em certificados emitidos para o domínio (crt.sh)", TargetArg, OSINT,
              lambda s, a: osint.certs(a.target)),
+        Tool("osint.subdomains", "subdomínios que ainda respondem no DNS e apontamentos quebrados", TargetArg, OSINT,
+             lambda s, a: osint.subdomains(a.target)),
+        Tool("osint.photo", "METADADOS de uma imagem (arquivo local ou endereço): câmera, data, GPS, edição e sinais "
+                            "de incoerência; não identifica pessoas", TargetArg, OSINT,
+             lambda s, a: photo_meta.photo(a.target)),
         Tool("osint.exposure", "portas, serviços e CVEs que a internet já viu num IP público (Shodan InternetDB)",
              TargetArg, OSINT, lambda s, a: osint.exposure(a.target)),
         Tool("osint.wayback", "desde quando um site existe e a captura mais recente (Internet Archive)", TargetArg,

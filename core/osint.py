@@ -20,6 +20,7 @@ import json
 import os
 import re
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -36,7 +37,15 @@ USER_AGENT = "AgenteZero-OSINT/1.0 (uso defensivo; home-lab)"
 MAX_BODY = 600_000
 MAX_CERTS_BODY = 8_000_000            # domínios grandes têm respostas longas no crt.sh; cortar quebra o JSON
 MAX_REDIRECTS = 4
-_RTYPES = {"A": 1, "NS": 2, "MX": 15, "TXT": 16, "AAAA": 28, "CAA": 257}
+_RTYPES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "MX": 15, "TXT": 16, "AAAA": 28, "DS": 43, "CAA": 257}
+MAX_SUBDOMAINS = 60
+# (trecho no MX ou TXT, serviço que o domínio usa)
+_SERVICES = (("google.com", "Google Workspace"), ("google-site-verification", "Google (verificação)"),
+             ("outlook.com", "Microsoft 365"), ("ms=ms", "Microsoft 365"), ("zoho", "Zoho"),
+             ("amazonses", "Amazon SES"), ("sendgrid", "SendGrid"), ("mailgun", "Mailgun"),
+             ("mcsv.net", "Mailchimp"), ("facebook-domain-verification", "Meta"),
+             ("atlassian-domain-verification", "Atlassian"), ("protonmail", "Proton Mail"),
+             ("mx.cloudflare.net", "Cloudflare Email Routing"))
 SECURITY_HEADERS = ("strict-transport-security", "content-security-policy", "x-frame-options",
                     "x-content-type-options", "referrer-policy", "permissions-policy")
 _DOMAIN = re.compile(r"(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}")
@@ -126,7 +135,7 @@ def _doh(name: str, rtype: str) -> list[str]:
 def dns_records(target: str) -> dict:
     """Registros DNS públicos e postura de e-mail (SPF/DMARC) de um domínio."""
     d = domain(target)
-    records = {t: _doh(d, t) for t in ("A", "AAAA", "MX", "NS", "TXT", "CAA")}
+    records = {t: _doh(d, t) for t in ("A", "AAAA", "MX", "NS", "TXT", "CAA", "SOA")}
     dmarc = [t for t in _doh("_dmarc." + d, "TXT") if "v=dmarc1" in t.lower()]
     spf = [t.replace('" "', "") for t in records["TXT"] if t.lower().startswith("v=spf1")]
     findings = []
@@ -141,8 +150,13 @@ def dns_records(target: str) -> dict:
             findings.append("DMARC em p=none: só monitora, não bloqueia falsificação")
     if not records["CAA"]:
         findings.append("sem CAA: qualquer autoridade pode emitir certificado para o domínio")
+    clues = " ".join(records["MX"] + records["TXT"]).lower()
+    services = list(dict.fromkeys(name for clue, name in _SERVICES if clue in clues))
     return {"target": d, "records": {k: v[:20] for k, v in records.items() if v},
             "spf": spf[:1], "dmarc": dmarc[:1], "findings": findings,
+            "dnssec": bool(_doh(d, "DS")),
+            "mta_sts": any(t.lower().startswith("v=stsv1") for t in _doh("_mta-sts." + d, "TXT")),
+            "services": services,
             **_evidence("Cloudflare DNS-over-HTTPS", f"https://cloudflare-dns.com/dns-query?name={d}")}
 
 
@@ -227,6 +241,38 @@ def certs(target: str) -> dict:
             "names": [{"name": n, "last_cert": when} for n, when in ordered[:80]],
             "interesting": interesting[:25], "issuers": dict(sorted(issuers.items(), key=lambda kv: -kv[1])[:6]),
             **_evidence("crt.sh (Certificate Transparency)", url)}
+
+
+def _lookup(name: str) -> dict:
+    addresses = _doh(name, "A") or _doh(name, "AAAA")
+    alias = [] if addresses else _doh(name, "CNAME")
+    return {"name": name, "ips": addresses[:4], "alias": alias[0].rstrip(".") if alias else None}
+
+
+def subdomains(target: str) -> dict:
+    """Subdomínios vistos em certificados que ainda respondem no DNS, e apontamentos quebrados."""
+    found = certs(target)
+    names = [n["name"] for n in found["names"] if n["name"] != found["target"]][:MAX_SUBDOMAINS]
+    rows, failed = [], 0
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for job in [pool.submit(_lookup, name) for name in names]:
+            try:
+                rows.append(job.result())
+            except OsintError:
+                failed += 1
+    active = [{"name": r["name"], "ips": r["ips"]} for r in rows if r["ips"]]
+    broken = [{"name": r["name"], "alias": r["alias"]} for r in rows if not r["ips"] and r["alias"]]
+    internal = [r["name"] for r in active if any(ipaddress.ip_address(ip).is_private for ip in r["ips"])]
+    findings = []
+    if broken:
+        findings.append(f"{len(broken)} subdomínio(s) apontam para um nome que não resolve: confirme se o serviço "
+                        "de destino foi cancelado, porque outra pessoa pode assumi-lo")
+    if internal:
+        findings.append("DNS público revela IP interno: " + ", ".join(internal[:5]))
+    return {"target": found["target"], "names_total": found["names_total"], "checked": len(names),
+            "active_total": len(active), "active": active[:40], "broken_alias": broken[:15],
+            "lookup_failed": failed, "findings": findings,
+            **_evidence("crt.sh + Cloudflare DNS-over-HTTPS", found["url"])}
 
 
 # ---------------------------------------------------------------------------
