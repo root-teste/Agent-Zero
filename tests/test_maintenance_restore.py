@@ -73,3 +73,16 @@ def test_online_or_pending_journal_restore_refused(environment, monkeypatch):
     live.with_name(live.name + "-wal").write_bytes(b"pending")
     with pytest.raises(restore.RestoreUnavailable):
         restore.prepare(saved.name)
+
+
+def test_restore_refused_while_any_service_holds_db_lock(environment):
+    from core import maintenance_lock
+    live, saved = environment
+    plan = restore.prepare(saved.name)
+    restore.approve(plan["id"])
+    with maintenance_lock.hold_service_lock():
+        with pytest.raises(restore.RestoreUnavailable):
+            restore.apply_pending()
+    assert restore.status()["status"] == "approved"
+    assert live.read_bytes()  # banco ativo intacto
+    assert restore.apply_pending()["status"] == "applied"

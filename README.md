@@ -108,7 +108,7 @@ Toda a configuração vem de variáveis de ambiente; o modelo comentado está em
 | Núcleo | `SYSTEM_API_KEY`, `AGENT_ZERO_DATA_DIR`, `LOG_LEVEL` |
 | Modelo | `AGENT_ZERO_ENABLE_LOCAL_MODEL`, `OLLAMA_URL`, `OLLAMA_MODEL`, `OLLAMA_LAB_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_NUM_PREDICT` |
 | Lab | `LAB_NETWORK`, `LAB_HOST_*`, `NODE_SSH_USERS`, `SCAN_ALLOWED_NETWORKS` |
-| Conhecimento | `SECOND_BRAIN_ROOT`, `AGENT_FILE_ROOTS` |
+| Conhecimento | `SECOND_BRAIN_ROOT`, `AGENT_FILE_ROOTS`, `AGENT_ZERO_ENABLE_SEMANTIC_MEMORY`, `OLLAMA_EMBED_MODEL` |
 | Integrações | `PAPERCLIP_URL`, `PAPERCLIP_COMPANY_ID`, `NINEROUTER_URL`, `WAZUH_API_URL`, `TLS_CHECK_HOSTS` |
 | Funções opcionais | `AGENT_ZERO_ENABLE_SCRIPT_EXECUTION`, `AGENT_ZERO_ENABLE_SCHEDULER`, `AGENT_ZERO_ENABLE_WAZUH`, `AGENT_ZERO_ENABLE_PUBLIC_DELEGATION` (todas desligadas por padrão) |
 
@@ -164,6 +164,7 @@ Agent-Zero/
 
 - [Linux: instalação, systemd, cofre e endereços](docs/LINUX.md)
 - [Modelos locais](docs/MODELOS-LOCAIS.md)
+- [Busca por significado na memória](docs/BUSCA-POR-SIGNIFICADO.md)
 - [Escopo, memória e ações](docs/SEGURANCA-ESCOPO-E-ACOES.md)
 - [OSINT, sentinela e diagnóstico](docs/OSINT-E-SENTINELA.md)
 - [Pesquisa na web](docs/PESQUISA-NA-WEB.md)

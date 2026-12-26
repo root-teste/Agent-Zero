@@ -13,6 +13,7 @@ os.environ["AGENT_ZERO_ENABLE_SCRIPT_EXECUTION"] = "false"
 os.environ["AGENT_ZERO_ENABLE_PUBLIC_DELEGATION"] = "false"
 os.environ["AGENT_ZERO_ENABLE_EXTERNAL_SPECIALIST"] = "false"
 os.environ["AGENT_ZERO_ENABLE_WAZUH"] = "false"
+os.environ["AGENT_ZERO_ENABLE_SEMANTIC_MEMORY"] = "false"
 for variable in ("WAZUH_API_URL", "WAZUH_API_USER", "WAZUH_API_PASSWORD", "WAZUH_API_CA",
                  "WAZUH_SSH_TARGET", "WAZUH_VM_ID", "WAZUH_CONTAINER", "SECOND_BRAIN_ROOT",
                  "PUBLIC_AGENT_URL", "PUBLIC_AGENT_MODEL", "PUBLIC_AGENT_KEY"):
@@ -77,12 +78,18 @@ def _offline_boundaries(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter():
     """Limpa o rate limiter entre testes para evitar interferências."""
-    from core import rate_limiter
+    from core import rate_limiter, ui_auth
     rate_limiter.chat_limiter._buckets.clear()
     rate_limiter.general_limiter._buckets.clear()
+    ui_auth.login_limiter._buckets.clear()
+    ui_auth.csrf_protection._tokens.clear()
+    ui_auth.session_manager._sessions.clear()
     yield
     rate_limiter.chat_limiter._buckets.clear()
     rate_limiter.general_limiter._buckets.clear()
+    ui_auth.login_limiter._buckets.clear()
+    ui_auth.csrf_protection._tokens.clear()
+    ui_auth.session_manager._sessions.clear()
 
 
 @pytest.fixture

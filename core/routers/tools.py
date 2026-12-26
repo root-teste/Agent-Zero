@@ -7,13 +7,15 @@ router = APIRouter(prefix="/tools")
 
 
 @router.get("")
-def catalog():
+def catalog(request: Request):
+    require_general_rate(request)
     return tools.catalog()
 
 
 @router.post("/plan")
-def prepare(request: tools.PlanRequest):
-    return tools.plan(request)
+def prepare(request: Request, plan: tools.PlanRequest):
+    require_general_rate(request)
+    return tools.plan(plan)
 
 
 @router.post("/{tool_id}/run")

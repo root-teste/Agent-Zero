@@ -11,6 +11,7 @@ A conversa é gravada no próprio Agente Zero (ChatMessage), a mesma vista no pa
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import queue
@@ -79,13 +80,14 @@ class Live:
         self.log: list[dict] = []
         self.seq = 0
         self.run_id = 0
-        self.cond = threading.Condition()
+        # Condition com lock reentrante: protege log, seq, run_id, pending, turn_confirms,
+        # running/stop e last_used. Eventos nunca são publicados fora deste lock.
+        self.cond = threading.Condition(threading.RLock())
         self.turn_confirms = 0
         self.pending: dict[str, dict] = {}
         self.stop = False
         self.running = False
         self.last_used = time.monotonic()
-        self._claim = threading.Lock()
         self.session = session_agent.Session(confirm=self._confirm, on_event=self._event,
                                              conversation_id=conversation_id, system_note=WEB_NOTE,
                                              cancel_check=self._check)
@@ -106,33 +108,57 @@ class Live:
 
     def claim(self) -> bool:
         """Marca a conversa como rodando, de forma atômica (dois cliques não rodam dois pedidos)."""
-        with self._claim:
+        with self.cond:
             if self.running:
                 return False
-            self.running, self.stop = True, False
+            # Permissões expiram pelo último uso ANTES de o novo pedido atualizar last_used.
             self._expire_permissions()
+            self.running, self.stop = True, False
             self.last_used = time.monotonic()
             return True
 
     def _expire_permissions(self) -> None:
+        """Expira /liberar e /liberar tudo após inatividade (chamar com self.cond)."""
         s = self.session
         if (s.changes_unlocked or s.all_unlocked) and time.monotonic() - self.last_used > PERMISSION_IDLE_S:
             s.changes_unlocked = s.all_unlocked = False
             audit.event("live.permissions", resource=f"conv:{self.cid}/expired", actor="system")
 
+    def set_permissions(self, level: str) -> None:
+        with self.cond:
+            self.last_used = time.monotonic()
+            self.session.changes_unlocked = level in ("changes", "all")
+            self.session.all_unlocked = level == "all"
+
+    def idle_for_eviction(self) -> bool:
+        with self.cond:
+            return not self.running and not self.pending
+
     # -- ponte com o motor ---------------------------------------------------
+    def _put_locked(self, item) -> None:
+        self.seq += 1
+        self.log.append({**item, "seq": self.seq, "run": self.run_id})
+        if len(self.log) > MAX_LOG:
+            del self.log[: len(self.log) - MAX_LOG]
+        self.cond.notify_all()
+
     def _put(self, item) -> None:
         with self.cond:
-            self.seq += 1
-            self.log.append({**item, "seq": self.seq, "run": self.run_id})
-            if len(self.log) > MAX_LOG:
-                del self.log[: len(self.log) - MAX_LOG]
-            self.cond.notify_all()
+            self._put_locked(item)
 
-    def begin_run(self) -> None:
+    def begin_run(self) -> int:
         with self.cond:
             self.run_id += 1
             self.log, self.turn_confirms = [], 0
+            self.cond.notify_all()
+            return self.run_id
+
+    def finish_run(self) -> None:
+        """Encerra o pedido e publica o evento final atomicamente (outro claim não pode intercalar)."""
+        with self.cond:
+            self._put_locked({"type": "end"})
+            self.running = False
+            self.last_used = time.monotonic()
             self.cond.notify_all()
 
     def events_after(self, after: int, timeout: float) -> list[dict]:
@@ -141,8 +167,23 @@ class Live:
                 self.cond.wait(timeout)
             return [e for e in self.log if e["seq"] > after]
 
+    def events_now(self, after: int) -> list[dict]:
+        """Instantâneo sem bloquear, para o SSE assíncrono."""
+        with self.cond:
+            return [e for e in self.log if e["seq"] > after]
+
+    def active_run(self, run: int) -> bool:
+        with self.cond:
+            return self.running and self.run_id == run
+
+    def current_run(self) -> int:
+        with self.cond:
+            return self.run_id
+
     def _check(self) -> None:
-        if self.stop:
+        with self.cond:
+            stopped = self.stop
+        if stopped:
             raise Stop()
 
     def _event(self, kind: str, data: dict) -> None:
@@ -150,45 +191,70 @@ class Live:
         self._put({"type": "event", "kind": kind, "data": _safe(data)})
 
     def _confirm(self, request: dict):
-        if self.stop:
+        if self._check_stop():
             raise Stop()
         key = uuid.uuid4().hex[:12]
         done = threading.Event()
-        self.turn_confirms += 1
-        self.pending[key] = {"done": done, "verdict": None, "request": _safe(request, 8000)}
-        self._put({"type": "confirm", "id": key, "request": self.pending[key]["request"]})
+        entry = {"done": done, "verdict": None, "request": _safe(request, 8000)}
+        with self.cond:
+            if self.stop:
+                raise Stop()
+            self.turn_confirms += 1
+            self.pending[key] = entry
+            self._put_locked({"type": "confirm", "id": key, "request": entry["request"]})
         answered = done.wait(CONFIRM_TIMEOUT_S)
-        verdict = self.pending.pop(key, {}).get("verdict")
-        self._put({"type": "decided", "id": key, "verdict": verdict if answered else "timeout"})
-        if self.stop:
+        with self.cond:
+            self.pending.pop(key, None)
+            verdict = entry["verdict"]
+            stopped = self.stop
+            timed_out = not answered
+        self._put({"type": "decided", "id": key, "verdict": verdict if not timed_out else "timeout"})
+        if stopped:
             raise Stop()
-        if not answered:
+        if timed_out:
             self._put({"type": "event", "kind": "progress", "data": {"text": "sem decisão em 30 min: ação não executada"}})
             return False
         audit.event("live.confirm", resource=f"conv:{self.cid}/{request.get('tool')}/{verdict}", actor="user")
         return "session" if verdict == "session" else verdict == "yes"
 
+    def _check_stop(self) -> bool:
+        with self.cond:
+            return self.stop
+
+    def confirms(self) -> int:
+        with self.cond:
+            return self.turn_confirms
+
     def decide(self, key: str, verdict: str) -> bool:
-        item = self.pending.get(key)
-        if not item:
-            return False
-        item["verdict"] = verdict
-        item["done"].set()
-        return True
+        """Decide uma confirmação pendente uma única vez, de forma atômica."""
+        with self.cond:
+            item = self.pending.get(key)
+            if not item or item["done"].is_set():
+                return False
+            item["verdict"] = verdict
+            item["done"].set()
+            self.cond.notify_all()
+            return True
 
     def cancel(self) -> None:
-        self.stop = True
-        for key in list(self.pending):
-            self.decide(key, "no")
+        with self.cond:
+            self.stop = True
+            for item in list(self.pending.values()):
+                if not item["done"].is_set():
+                    item["verdict"] = "no"
+                    item["done"].set()
+            self.cond.notify_all()
 
     def state(self) -> dict:
-        if not self.running:
-            self._expire_permissions()
-        s = self.session
-        return {"running": self.running, "seq": self.seq, "run": self.run_id,
-                "changes_unlocked": s.changes_unlocked, "all_unlocked": s.all_unlocked,
-                "osint_unlocked": s.osint_unlocked, "screen_unlocked": bool(getattr(s.controller, "unlocked", False)),
-                "mode": s.mode, "pending": [{"id": k, "request": v["request"]} for k, v in self.pending.items()]}
+        with self.cond:
+            if not self.running:
+                self._expire_permissions()
+            s = self.session
+            return {"running": self.running, "seq": self.seq, "run": self.run_id,
+                    "changes_unlocked": s.changes_unlocked, "all_unlocked": s.all_unlocked,
+                    "osint_unlocked": s.osint_unlocked, "screen_unlocked": bool(getattr(s.controller, "unlocked", False)),
+                    "mode": s.mode,
+                    "pending": [{"id": k, "request": v["request"]} for k, v in self.pending.items()]}
 
 
 LIVES: dict[int, Live] = {}
@@ -204,7 +270,7 @@ def _live(conversation_id: int) -> Live:
             raise HTTPException(422, "O perfil Laboratório não usa o agente com ferramentas.")
     with _registry:
         if conversation_id not in LIVES:
-            idle = sorted((v.last_used, k) for k, v in LIVES.items() if not v.running and not v.pending)
+            idle = sorted((v.last_used, k) for k, v in LIVES.items() if v.idle_for_eviction())
             while len(LIVES) >= MAX_LIVES and idle:
                 LIVES.pop(idle.pop(0)[1], None)
             LIVES[conversation_id] = Live(conversation_id)
@@ -244,13 +310,13 @@ def ask(request: Request, conversation_id: int, body: Ask):
         live.load_history()
     except Exception:  # noqa: BLE001 — sem o histórico novo, segue com o que já tinha
         logger.warning("live: histórico não recarregado (conv %s)", conversation_id)
-    live.begin_run()
+    run_id = live.begin_run()
 
     def work():
         try:
             answer = live.session.ask(body.content)
             # O modelo disse que "propôs/pediu aprovação" sem chamar ferramenta: cobra a chamada uma vez.
-            if live.turn_confirms == 0 and _CLAIM.search(answer or ""):
+            if live.confirms() == 0 and _CLAIM.search(answer or ""):
                 live._put({"type": "event", "kind": "progress",
                            "data": {"text": "o modelo disse que pediu aprovação sem chamar a ferramenta — cobrei a chamada"}})
                 answer = live.session.ask(CORRECTION)
@@ -261,35 +327,48 @@ def ask(request: Request, conversation_id: int, body: Ask):
             logger.exception("live: pedido falhou (conv %s)", conversation_id)
             live._put({"type": "error", "error": f"falha na sessão ({type(exc).__name__})"})
         finally:
-            live.running = False
-            live.last_used = time.monotonic()
-            live._put({"type": "end"})
+            live.finish_run()
 
     threading.Thread(target=work, name=f"live-{conversation_id}", daemon=True).start()
     audit.event("live.ask", resource=f"conv:{conversation_id}", actor="user")
-    return _stream(live, after=0, run=live.run_id)
+    return _stream(live, after=0, run=run_id, request=request)
 
 
-def _stream(live: Live, after: int, run: int):
+def _stream(live: Live, after: int, run: int, request: Request | None = None):
     """Transmite o registro do pedido a partir de `after`. Fechar a página NÃO interrompe o pedido:
-    ele segue rodando (e esperando a sua decisão) e a tela reconecta por /stream."""
-    def gen():
+    ele segue rodando (e esperando a sua decisão) e a tela reconecta por /stream.
+
+    Gerador assíncrono com polling curto: não prende uma thread do servidor esperando o pedido
+    nem bloqueia o event loop (cada evento é enviado assim que aparece no registro)."""
+    async def gen():
         yield _sse({"type": "state", **live.state()})
         last = after
         while True:
-            items = [e for e in live.events_after(last, timeout=15) if e.get("run") == run]
-            if not items:
-                if not live.running and live.run_id == run:
-                    yield _sse({"type": "state", **live.state()})
-                    return
-                yield ": ping\n\n"              # mantém a conexão viva enquanto espera a sua decisão
+            items = [e for e in live.events_now(last) if e.get("run") == run]
+            if items:
+                for item in items:
+                    last = item["seq"]
+                    if item["type"] == "end":
+                        yield _sse({"type": "state", **live.state()})
+                        return
+                    yield _sse(item)
                 continue
-            for item in items:
-                last = item["seq"]
-                if item["type"] == "end":
-                    yield _sse({"type": "state", **live.state()})
-                    return
-                yield _sse(item)
+            if not live.active_run(run):
+                # Uma última leitura evita perder o `end` publicado entre as duas verificações.
+                tail = [e for e in live.events_now(last) if e.get("run") == run]
+                if tail:
+                    for item in tail:
+                        last = item["seq"]
+                        if item["type"] == "end":
+                            yield _sse({"type": "state", **live.state()})
+                            return
+                        yield _sse(item)
+                    continue
+                yield _sse({"type": "state", **live.state()})
+                return
+            if request is not None and await request.is_disconnected():
+                return
+            await asyncio.sleep(0.2)
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
@@ -300,7 +379,7 @@ def reattach(request: Request, conversation_id: int, after: int = 0):
     """Reconecta a tela ao pedido em andamento (ou ao último), reenviando os eventos desde `after`."""
     require_general_rate(request)
     live = _live(conversation_id)
-    return _stream(live, after=max(0, after), run=live.run_id)
+    return _stream(live, after=max(0, after), run=live.current_run(), request=request)
 
 
 @router.post("/{conversation_id}/decide")
@@ -315,9 +394,7 @@ def decide(request: Request, conversation_id: int, body: Decision):
 def permissions(request: Request, conversation_id: int, body: Permissions):
     require_general_rate(request)
     live = _live(conversation_id)
-    live.last_used = time.monotonic()
-    live.session.changes_unlocked = body.level in ("changes", "all")
-    live.session.all_unlocked = body.level == "all"
+    live.set_permissions(body.level)
     audit.event("live.permissions", resource=f"conv:{conversation_id}/{body.level}", actor="user")
     return live.state()
 

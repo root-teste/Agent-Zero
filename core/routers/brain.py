@@ -11,8 +11,8 @@ router = APIRouter(prefix="/brain", tags=["brain"])
 def _guard(call):
     try:
         return call()
-    except brain_notes.BrainUnavailable as exc:
-        raise HTTPException(503, str(exc)) from None
+    except brain_notes.BrainUnavailable:
+        raise HTTPException(503, "Leitura local indisponível.") from None
     except OSError:
         raise HTTPException(503, "Leitura local indisponível.") from None
 

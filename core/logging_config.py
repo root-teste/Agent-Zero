@@ -1,39 +1,32 @@
 """Structured logs: no private content, no secrets."""
 import logging
 import os
+import re
 import sys
 from datetime import datetime, timezone
+
+
+_BEARER_VALUE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+")
+_KEY_VALUE = re.compile(
+    r"(?i)(?<![\w-])(?P<key>[\"']?(?:x-api-key|api[_-]?key|authorization|cookie|set-cookie|"
+    r"password|passwd|secret|access[_-]?token|refresh[_-]?token|token)[\"']?\s*[:=]\s*)"
+    r"(?P<quote>[\"']?)(?P<value>[^\"'\s,;}\]\n\r]+)(?P=quote)"
+)
+
+
+def _mask_key_value(match):
+    return f"{match.group('key')}{match.group('quote')}***{match.group('quote')}"
 
 
 class RedactingFormatter(logging.Formatter):
     """Strip secret patterns from log output to prevent accidental leaks."""
 
-    REDACT_KEYS = ("x-api-key", "authorization", "cookie", "set-cookie")
+    REDACT_KEYS = ("x-api-key", "authorization", "cookie", "set-cookie", "password", "secret", "token")
 
     def format(self, record):
         message = super().format(record)
-        for key in self.REDACT_KEYS:
-            lower_msg = message.lower()
-            idx = 0
-            while True:
-                pos = lower_msg.find(key, idx)
-                if pos < 0:
-                    break
-                after = pos + len(key)
-                if after < len(message) and message[after] in ("=", ":"):
-                    sep = after + 1
-                    end = sep
-                    while end < len(message) and message[end] not in (" ", ",", ";", "\n", "\r", "\t", "}", "]"):
-                        end += 1
-                    value = message[sep:end]
-                    if len(value) > 4:
-                        message = message[:sep] + "***" + message[end:]
-                        idx = sep + 3
-                    else:
-                        idx = end
-                else:
-                    idx = after
-        return message
+        message = _BEARER_VALUE.sub(lambda match: f"{match.group(1)} ***", message)
+        return _KEY_VALUE.sub(_mask_key_value, message)
 
 
 def setup_logging():

@@ -1,5 +1,6 @@
 """Nós do lab (política, hub, seletor), memória compactada e sessão interativa."""
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -707,3 +708,25 @@ def test_eval_cases_are_well_formed():
     for case in agent_eval.CASES:
         assert set(case.tools) <= tools, case.id
     assert set(agent_eval.FAKES) <= tools
+
+
+# ---------------------------------------------------------------------------
+# Orçamento do pedido aplicado ao timeout das ferramentas (P1)
+# ---------------------------------------------------------------------------
+def test_command_timeout_is_clamped_to_the_remaining_request_budget(monkeypatch):
+    seen = {}
+
+    def fake_stream(argv, timeout, on_line):
+        seen["timeout"] = timeout
+        return {"exit_code": 0, "stdout": "ok", "stderr": "", "status": "done"}
+
+    monkeypatch.setattr(session_agent.node_ssh, "stream", fake_stream)
+    session = session_agent.Session(confirm=lambda request: False, max_seconds=60)
+    session._run_started = time.monotonic() - 59.2
+    result = session_agent._local_exec(
+        session, session_agent.ExecArgs(host="local", argv=["df", "-h"], timeout=60))
+    assert result["status"] == "done" and seen["timeout"] == 1
+    session._run_started = time.monotonic() - 61
+    result = session_agent._local_exec(
+        session, session_agent.ExecArgs(host="local", argv=["df", "-h"], timeout=60))
+    assert result["status"] == "timeout" and seen["timeout"] == 1   # não executou de novo

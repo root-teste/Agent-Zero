@@ -2,7 +2,8 @@
 
 Fluxo:
   conversa (bruta, em system.db) --compact--> itens atômicos (fato/procedimento) + 1 episódio
-  recall(query)  -> top-k por FTS5 (bm25) + importância/uso, dentro de um orçamento de tokens
+  recall(query)  -> top-k por FTS5 (bm25) + importância/uso, combinado com a busca por significado
+                    (semantic.py, opcional), dentro de um orçamento de tokens
   cost_report()  -> quanto isso ocupa (disco), quanto custa em contexto (tokens) e projeção
   maintain()     -> re-tier (hot/warm/cold); frios sem uso vão para arquivo .jsonl.gz
 
@@ -19,8 +20,9 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, text
 
-from . import command_policy, local_model, models
+from . import command_policy, local_model, models, semantic as semantic_index
 from .clock import utc_now
+from .config import settings
 from .runtime_paths import data_directory
 
 CHARS_PER_TOKEN = 4.0          # estimativa; PT-BR fica ~3.6–4.2 no qwen
@@ -28,6 +30,24 @@ ROW_OVERHEAD_BYTES = 180       # linha SQLite + índice FTS por item (aprox.)
 MAX_ITEMS_PER_COMPACT = 24
 MAX_ITEM_CHARS = 600
 RECALL_TOKEN_BUDGET = 900
+# Fusão por posição (reciprocal rank fusion): dispensa comparar bm25 com cosseno. As palavras pesam menos
+# porque "onde"/"como" também contam como acerto; com K baixo, o melhor item só por palavras (nome de máquina, modelo)
+# ainda entra por volta da 4ª posição, mesmo com muitos itens parecidos em significado.
+RRF_K = 10
+WORDS_WEIGHT = 0.8
+# Folga do filtro de assunto para acertos só por palavra. Medida na memória real: com 0, nomes escritos em
+# minúsculas (curl, rclone) somem; perder um fato guardado é pior do que trazer um item a mais.
+WORDS_SLACK = 0.1
+NAME_SAMPLE = 100              # itens lidos por palavra para decidir se ela é um nome próprio
+NAME_SHARE = 0.8               # parte das ocorrências, no meio de frases, com maiúscula
+# Palavras de ligação e de pergunta: casam com quase tudo e não dizem o assunto. Já sem acentos (ver _norm).
+STOPWORDS = frozenset("""
+    a ao aos aquela aquele aquilo as ate cada com como cujo da das de dela dele deles depois do dos e ela elas ele eles
+    em entre era essa essas esse esses esta estao estar estas estava este estes estou eu foi foram ha isso isto ja la lhe
+    mais mas me mesmo meu meus minha minhas muito muita na nao nas nem no nos nossa nosso num numa o onde os ou para pela
+    pelas pelo pelos por porque posso pode podem pra qual quais quando quanta quantas quanto quantos que quem sao se sem
+    ser sera seu seus sim so sobre sou sua suas tambem tem tenho ter teu tua tudo um uma umas uns vai voce voces vou
+""".split())
 KINDS = ("fact", "procedure", "episode", "summary")
 
 EXTRACT_PROMPT = (
@@ -61,15 +81,16 @@ def _sha(value: str) -> str:
 
 def _fts_available(db) -> bool:
     try:
-        db.execute(text("SELECT 1 FROM knowledge_fts LIMIT 1"))
+        # Savepoint: uma falha (índice ausente/FTS5 desligado) não pode desfazer a transação em curso.
+        with db.begin_nested():
+            db.execute(text("SELECT 1 FROM knowledge_fts LIMIT 1"))
         return True
     except Exception:  # noqa: BLE001
-        db.rollback()
         return False
 
 
 def _fts_query(query: str) -> str | None:
-    words = [w for w in re.findall(r"\w+", _norm(query)) if len(w) > 2][:12]
+    words = [w for w in re.findall(r"\w+", _norm(query)) if len(w) > 2 and w not in STOPWORDS][:12]
     return " OR ".join(f'"{w}"' for w in words) if words else None
 
 
@@ -157,21 +178,25 @@ def plan_compaction(db, conversation_id: int, model=None, extracted: dict | None
 
 def commit_compaction(db, plan: dict) -> dict:
     added = 0
-    for c in plan.get("items", []):
-        if c.get("duplicate"):
-            db.execute(text("UPDATE knowledge_items SET uses = uses + 1, last_used = :now WHERE sha = :sha"),
-                       {"now": utc_now(), "sha": c["sha"]})
-            continue
-        item = models.KnowledgeItem(
-            kind=c["kind"], text=c["text"], tags=c["tags"], importance=c["importance"],
-            source_refs=[{"conversation": plan["conversation_id"], "raw_chars": plan["raw_chars"]}]
-            if c["kind"] == "episode" else [{"conversation": plan["conversation_id"]}],
-            sha=c["sha"], chars=len(c["text"]), tokens_est=tokens(len(c["text"])), tier="hot")
-        db.add(item)
-        db.flush()
-        _fts_insert(db, item)
-        added += 1
-    db.commit()
+    try:
+        for c in plan.get("items", []):
+            if c.get("duplicate"):
+                db.execute(text("UPDATE knowledge_items SET uses = uses + 1, last_used = :now WHERE sha = :sha"),
+                           {"now": utc_now(), "sha": c["sha"]})
+                continue
+            item = models.KnowledgeItem(
+                kind=c["kind"], text=c["text"], tags=c["tags"], importance=c["importance"],
+                source_refs=[{"conversation": plan["conversation_id"], "raw_chars": plan["raw_chars"]}]
+                if c["kind"] == "episode" else [{"conversation": plan["conversation_id"]}],
+                sha=c["sha"], chars=len(c["text"]), tokens_est=tokens(len(c["text"])), tier="hot")
+            db.add(item)
+            db.flush()
+            _fts_insert(db, item)
+            added += 1
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {"added": added, "cost": cost_report(db)}
 
 
@@ -198,17 +223,88 @@ def remember(db, body: str, kind: str = "fact", tags=None, importance: int = 3, 
     item = models.KnowledgeItem(kind=c["kind"], text=c["text"], tags=c["tags"], importance=c["importance"],
                                 source_refs=[source or {"manual": True}], sha=sha, chars=len(c["text"]),
                                 tokens_est=tokens(len(c["text"])))
-    db.add(item)
-    db.flush()
-    _fts_insert(db, item)
-    db.commit()
+    try:
+        db.add(item)
+        db.flush()
+        _fts_insert(db, item)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {"saved": True, "id": item.id, "chars": item.chars, "tokens_est": item.tokens_est}
 
 
 # ---------------------------------------------------------------------------
 # Recuperação
 # ---------------------------------------------------------------------------
-def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, touch: bool = True) -> dict:
+def _is_name(db, word: str) -> bool:
+    """A palavra é usada na memória como nome próprio? Vale também quando a pergunta vem em minúsculas.
+
+    Palavra que só aparece em início de frase conta como nome: a maiúscula ali não prova nem desmente."""
+    seen = capital = starts = 0
+    rows = db.execute(text("SELECT k.text FROM knowledge_fts JOIN knowledge_items k ON k.id = knowledge_fts.rowid "
+                           "WHERE knowledge_fts MATCH :q LIMIT :lim"),
+                      {"q": f'text : "{word}"', "lim": NAME_SAMPLE}).scalars()
+    for body in rows:
+        # Sem acentos e com o mesmo comprimento, para as posições valerem.
+        plain = "".join(unicodedata.normalize("NFD", c)[0] for c in unicodedata.normalize("NFC", body))
+        for match in re.finditer(rf"\b{re.escape(word)}\b", plain, re.IGNORECASE):
+            before = plain[:match.start()].rstrip(" \t\"'`*_([")
+            if not before or before[-1] in ".!?:;\n•-–—":
+                starts += 1
+                continue
+            seen += 1
+            capital += match.group()[0].isupper()
+    return capital / seen >= NAME_SHARE if seen else starts > 0
+
+
+def _on_topic(db, query: str, lexical: list, similarity: dict) -> list:
+    """Dos itens achados por palavra, os que tratam do assunto ("capital" também acha "capital de giro").
+
+    Fica o item parecido com a pergunta, o que ainda não tem vetor válido e o que contém um nome pedido:
+    termo com dígito (máquina, porta, modelo) ou nome próprio. Uma lista de serviços pouco se parece com
+    "onde roda o Grafana?", mas responde."""
+    names = None
+    kept = []
+    for row in lexical:
+        digest, score = similarity.get(row.id, (None, 0.0))
+        if digest != semantic_index.text_hash(row.text) or score >= settings.SEMANTIC_MIN_SCORE - WORDS_SLACK:
+            kept.append(row)
+            continue
+        if names is None:
+            words = [w for w in dict.fromkeys(_norm(query).split()) if len(w) > 2 and w not in STOPWORDS][:12]
+            fts = _fts_available(db)
+            names = {w for w in words if any(c.isdigit() for c in w) or (fts and _is_name(db, w))}
+        if names.intersection(_norm(row.text).split()):
+            kept.append(row)
+    return kept
+
+
+def _fuse(db, query: str, lexical: list, k: int) -> list | None:
+    """Junta a lista por palavras com a lista por significado. None = significado indisponível."""
+    found = semantic_index.search(query, k * 3, also=[r.id for r in lexical])
+    if found is None:
+        return None
+    hits, similarity = found
+    lexical = _on_topic(db, query, lexical, similarity)
+    known = {r.id: r for r in lexical}
+    new = [item_id for item_id, _, _ in hits if item_id not in known]
+    if new:
+        known.update((r.id, r) for r in db.execute(text(
+            "SELECT id, kind, text, importance, uses, source_refs, created_at FROM knowledge_items WHERE id IN (%s)"
+            % ",".join(str(int(i)) for i in new))).all())
+    current = [known[item_id] for item_id, digest, _ in hits
+               if item_id in known and semantic_index.text_hash(known[item_id].text) == digest]
+    points: dict[int, float] = {}
+    for weight, ranking in ((WORDS_WEIGHT, lexical), (1.0, current)):
+        for position, row in enumerate(ranking):
+            points[row.id] = points.get(row.id, 0.0) + weight / (RRF_K + position + 1)
+    # A importância só desempata: vale no máximo cerca de uma posição na lista.
+    return sorted((known[i] for i in points), key=lambda r: -(points[r.id] + 0.0005 * r.importance))
+
+
+def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, touch: bool = True,
+           semantic: bool = True) -> dict:
     q = _fts_query(query)
     rows = []
     if q and _fts_available(db):
@@ -223,6 +319,9 @@ def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, 
                                "FROM knowledge_items "
                                "WHERE lower(text) LIKE :l LIMIT :lim"), {"l": like, "lim": k * 3}).all()
     ranked = sorted(rows, key=lambda r: (r.score or 0) - 0.4 * r.importance - 0.1 * min(r.uses, 10))
+    fused = _fuse(db, query, ranked, k) if semantic else None
+    if fused is not None:
+        ranked = fused
     picked, used = [], 0
     for r in ranked:
         t = tokens(len(r.text))
@@ -234,7 +333,8 @@ def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, 
         db.execute(text("UPDATE knowledge_items SET uses = uses + 1, last_used = :now WHERE id IN (%s)"
                         % ",".join(str(int(p["id"])) for p in picked)), {"now": utc_now()})
         db.commit()
-    return {"items": picked, "context_tokens": used, "budget": token_budget}
+    return {"items": picked, "context_tokens": used, "budget": token_budget,
+            "search": "palavras" if fused is None else "palavras + significado"}
 
 
 def _provenance(source_refs, created_at) -> dict:
@@ -289,13 +389,23 @@ def review(db, limit: int = 30) -> dict:
 def forget_source(db, source_file: str) -> dict:
     """Apaga tudo que veio de um arquivo (ex.: documento desatualizado que foi reaprendido)."""
     removed = 0
-    for item in db.execute(select(models.KnowledgeItem)).scalars().all():
-        refs = item.source_refs if isinstance(item.source_refs, list) else []
-        if refs and refs[0].get("file") == source_file:
-            _fts_delete(db, item)
-            db.delete(item)
-            removed += 1
-    db.commit()
+    try:
+        for item in db.execute(select(models.KnowledgeItem)).scalars().all():
+            refs = item.source_refs
+            if isinstance(refs, str):
+                try:
+                    refs = json.loads(refs)
+                except ValueError:
+                    refs = []
+            if isinstance(refs, list) and refs and isinstance(refs[0], dict) \
+                    and refs[0].get("file") == source_file:
+                _fts_delete(db, item)
+                db.delete(item)
+                removed += 1
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {"forgotten": removed, "file": source_file}
 
 
@@ -427,7 +537,11 @@ def forget(db, item_id: int) -> dict:
     if item is None:
         return {"forgotten": False, "reason": "id não encontrado"}
     preview = item.text[:120]
-    _fts_delete(db, item)
-    db.delete(item)
-    db.commit()
+    try:
+        _fts_delete(db, item)
+        db.delete(item)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {"forgotten": True, "id": item_id, "text": preview}

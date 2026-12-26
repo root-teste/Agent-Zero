@@ -3,55 +3,98 @@ import hashlib
 import hmac
 import os
 import secrets
-from datetime import datetime, timedelta
-from functools import wraps
+import threading
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import HTTPException, Request, Response
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .config import settings
+from .rate_limiter import RateLimiter
 
 
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
 
-UI_AUTH_ENABLED = os.getenv("UI_AUTH_ENABLED", "true").lower() == "true"
+def _env_bool(name: str, default: bool = False) -> bool:
+    return os.getenv(name, "true" if default else "false").lower() == "true"
+
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(value, maximum))
+
+
+UI_AUTH_ENABLED = _env_bool("UI_AUTH_ENABLED", False)
 UI_AUTH_USERNAME = os.getenv("UI_AUTH_USERNAME", "admin")
 UI_AUTH_PASSWORD_HASH = os.getenv("UI_AUTH_PASSWORD_HASH", "")
 UI_SESSION_SECRET = os.getenv("UI_SESSION_SECRET", "")
-UI_SESSION_TIMEOUT = int(os.getenv("UI_SESSION_TIMEOUT", "3600"))  # 1 hora
+UI_SESSION_TIMEOUT = _env_int("UI_SESSION_TIMEOUT", 3600, 60, 86400)
 
-# Validação de configuração (apenas quando realmente necessário)
+HASH_SCHEME = "pbkdf2_sha256"
+HASH_ITERATIONS = 310_000
+login_limiter = RateLimiter(max_requests=5, window_seconds=300)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _validate_config():
-    """Valida configuração apenas quando a autenticação é usada."""
-    if UI_AUTH_ENABLED:
-        if not UI_AUTH_PASSWORD_HASH:
-            raise RuntimeError(
-                "UI_AUTH_ENABLED=true exige UI_AUTH_PASSWORD_HASH. "
-                "Gere com: python -c 'import hashlib; print(hashlib.sha256(\"sua-senha\").hexdigest())'"
-            )
-        if not UI_SESSION_SECRET or len(UI_SESSION_SECRET) < 32:
-            raise RuntimeError(
-                "UI_AUTH_ENABLED=true exige UI_SESSION_SECRET com 32+ caracteres. "
-                "Gere com: python -c 'import secrets; print(secrets.token_urlsafe(32))'"
-            )
+    """Valida configuração quando a autenticação da UI está ativa."""
+    if not UI_AUTH_ENABLED:
+        return
+    if not UI_AUTH_PASSWORD_HASH or not UI_AUTH_PASSWORD_HASH.startswith(HASH_SCHEME + "$"):
+        raise RuntimeError(
+            "UI_AUTH_ENABLED=true exige UI_AUTH_PASSWORD_HASH no formato pbkdf2_sha256. "
+            "Gere com: python -c 'from core.ui_auth import hash_password; print(hash_password(\"sua-senha\"))'"
+        )
+    if not UI_SESSION_SECRET or len(UI_SESSION_SECRET) < 32:
+        raise RuntimeError(
+            "UI_AUTH_ENABLED=true exige UI_SESSION_SECRET com 32+ caracteres. "
+            "Gere com: python -c 'import secrets; print(secrets.token_urlsafe(32))'"
+        )
 
 
 # ============================================================================
 # PASSWORD HASHING
 # ============================================================================
 
-def hash_password(password: str) -> str:
-    """Gera hash SHA-256 de uma password."""
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+def hash_password(password: str, *, iterations: int = HASH_ITERATIONS) -> str:
+    """Gera hash PBKDF2-HMAC-SHA256 com salt aleatório."""
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("ascii"), iterations
+    ).hex()
+    return f"{HASH_SCHEME}${iterations}${salt}${digest}"
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    """Verifica se uma password corresponde ao hash."""
-    return hmac.compare_digest(hash_password(password), password_hash)
+    """Verifica password contra hash PBKDF2 (rejeita hashes legados/fracos)."""
+    if not password or not isinstance(password_hash, str):
+        return False
+    try:
+        scheme, iterations_raw, salt, expected = password_hash.split("$", 3)
+    except ValueError:
+        return False
+    if scheme != HASH_SCHEME:
+        return False
+    try:
+        iterations = int(iterations_raw)
+    except ValueError:
+        return False
+    if iterations < 100_000 or iterations > 2_000_000:
+        return False
+    actual = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("ascii"), iterations
+    ).hex()
+    return hmac.compare_digest(actual, expected)
 
 
 # ============================================================================
@@ -63,49 +106,65 @@ class SessionManager:
 
     def __init__(self):
         self._sessions = {}  # token -> {"user": str, "created": datetime, "expires": datetime}
+        self._lock = threading.Lock()
+
+    def _cleanup_locked(self, now: datetime) -> None:
+        expired = [token for token, session in self._sessions.items() if now > session["expires"]]
+        for token in expired:
+            self._sessions.pop(token, None)
 
     def create_session(self, username: str) -> str:
         """Cria nova sessão e devolve token."""
         token = secrets.token_urlsafe(32)
-        now = datetime.utcnow()
-        self._sessions[token] = {
-            "user": username,
-            "created": now,
-            "expires": now + timedelta(seconds=UI_SESSION_TIMEOUT),
-        }
+        now = _now()
+        with self._lock:
+            self._cleanup_locked(now)
+            self._sessions[token] = {
+                "user": username,
+                "created": now,
+                "expires": now + timedelta(seconds=UI_SESSION_TIMEOUT),
+            }
         return token
 
     def validate_session(self, token: str) -> Optional[str]:
         """Valida sessão e devolve username se válida."""
-        if not token or token not in self._sessions:
+        if not token:
             return None
-        session = self._sessions[token]
-        if datetime.utcnow() > session["expires"]:
-            del self._sessions[token]
-            return None
-        return session["user"]
+        now = _now()
+        with self._lock:
+            session = self._sessions.get(token)
+            if session is None:
+                return None
+            if now > session["expires"]:
+                self._sessions.pop(token, None)
+                return None
+            return session["user"]
 
     def renew_session(self, token: str) -> bool:
         """Renova sessão se ainda válida."""
-        if token not in self._sessions:
+        if not token:
             return False
-        session = self._sessions[token]
-        if datetime.utcnow() > session["expires"]:
-            del self._sessions[token]
-            return False
-        session["expires"] = datetime.utcnow() + timedelta(seconds=UI_SESSION_TIMEOUT)
-        return True
+        now = _now()
+        with self._lock:
+            session = self._sessions.get(token)
+            if session is None:
+                return False
+            if now > session["expires"]:
+                self._sessions.pop(token, None)
+                return False
+            session["expires"] = now + timedelta(seconds=UI_SESSION_TIMEOUT)
+            return True
 
     def destroy_session(self, token: str):
         """Destrói sessão."""
-        self._sessions.pop(token, None)
+        if token:
+            with self._lock:
+                self._sessions.pop(token, None)
 
     def cleanup_expired(self):
         """Remove sessões expiradas."""
-        now = datetime.utcnow()
-        expired = [t for t, s in self._sessions.items() if now > s["expires"]]
-        for token in expired:
-            del self._sessions[token]
+        with self._lock:
+            self._cleanup_locked(_now())
 
 
 session_manager = SessionManager()
@@ -116,48 +175,60 @@ session_manager = SessionManager()
 # ============================================================================
 
 class CSRFProtection:
-    """Proteção CSRF com tokens assinados."""
+    """Proteção CSRF com tokens assinados e vinculados à sessão."""
 
     def __init__(self):
         self._tokens = {}  # token -> expires
+        self._lock = threading.Lock()
+
+    def _cleanup_locked(self, now: datetime) -> None:
+        expired = [token for token, expires in self._tokens.items() if now > expires]
+        for token in expired:
+            self._tokens.pop(token, None)
+
+    def _signature(self, session_token: str, raw: str) -> str:
+        return hmac.new(
+            UI_SESSION_SECRET.encode("utf-8"),
+            f"{session_token}:{raw}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()[:32]
 
     def generate_token(self, session_token: str) -> str:
         """Gera token CSRF para uma sessão."""
+        if not session_token:
+            raise ValueError("sessão ausente")
         raw = secrets.token_urlsafe(32)
-        signature = hmac.new(
-            UI_SESSION_SECRET.encode("utf-8"),
-            f"{session_token}:{raw}".encode("utf-8"),
-            hashlib.sha256
-        ).hexdigest()[:16]
-        token = f"{raw}.{signature}"
-        self._tokens[token] = datetime.utcnow() + timedelta(minutes=30)
+        token = f"{raw}.{self._signature(session_token, raw)}"
+        now = _now()
+        with self._lock:
+            self._cleanup_locked(now)
+            self._tokens[token] = now + timedelta(minutes=30)
         return token
 
     def validate_token(self, csrf_token: str, session_token: str) -> bool:
-        """Valida token CSRF."""
-        if not csrf_token or csrf_token not in self._tokens:
+        """Valida token CSRF e assinatura vinculada à sessão."""
+        if not csrf_token or not session_token:
             return False
-        if datetime.utcnow() > self._tokens[csrf_token]:
-            del self._tokens[csrf_token]
-            return False
-        # Verifica assinatura
         parts = csrf_token.split(".")
         if len(parts) != 2:
             return False
         raw, signature = parts
-        expected = hmac.new(
-            UI_SESSION_SECRET.encode("utf-8"),
-            f"{session_token}:{raw}".encode("utf-8"),
-            hashlib.sha256
-        ).hexdigest()[:16]
-        valid = hmac.compare_digest(signature, expected)
-        if not valid:
-            del self._tokens[csrf_token]
-        return valid
+        expected = self._signature(session_token, raw)
+        if not hmac.compare_digest(signature, expected):
+            self.invalidate_token(csrf_token)
+            return False
+        now = _now()
+        with self._lock:
+            expires = self._tokens.get(csrf_token)
+            if expires is None or now > expires:
+                self._tokens.pop(csrf_token, None)
+                return False
+        return True
 
     def invalidate_token(self, csrf_token: str):
         """Invalida token após uso."""
-        self._tokens.pop(csrf_token, None)
+        with self._lock:
+            self._tokens.pop(csrf_token, None)
 
 
 csrf_protection = CSRFProtection()
@@ -171,33 +242,33 @@ class UIAuthMiddleware(BaseHTTPMiddleware):
     """Middleware de autenticação para UI."""
 
     async def dispatch(self, request: Request, call_next):
-        # Ignorar rotas de autenticação e health
-        if request.url.path in ("/login", "/logout", "/health", "/favicon.ico"):
+        path = request.url.path
+        if path in ("/login", "/logout", "/favicon.ico") or path.startswith(("/_stcore/", "/static/")):
+            return await call_next(request)
+        if path == "/health":
             return await call_next(request)
 
-        # Ignorar rotas estáticas do Streamlit
-        if request.url.path.startswith(("/_stcore/", "/static/")):
-            return await call_next(request)
-
-        # Verificar autenticação
         if not UI_AUTH_ENABLED:
             return await call_next(request)
 
-        # Verificar sessão
         session_token = request.cookies.get("session_token")
         username = session_manager.validate_session(session_token)
 
         if not username:
-            # Redirecionar para login
-            from starlette.responses import RedirectResponse
-            return RedirectResponse("/login", status_code=302)
+            # Navegação de browser vai para o login; clientes de API seguem para receber 401.
+            if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+                return RedirectResponse("/login", status_code=302)
+            return await call_next(request)
 
-        # Renovar sessão
         session_manager.renew_session(session_token)
-
-        # Adicionar username ao request state
         request.state.username = username
         request.state.session_token = session_token
+
+        if request.method in ("POST", "PUT", "DELETE", "PATCH") and not request.headers.get("x-api-key"):
+            csrf_token = request.headers.get("X-CSRF-Token")
+            if not csrf_token or not csrf_protection.validate_token(csrf_token, session_token):
+                return JSONResponse({"error": "CSRF token inválido ou ausente"}, status_code=403)
+            csrf_protection.invalidate_token(csrf_token)
 
         return await call_next(request)
 
@@ -239,19 +310,26 @@ def setup_auth_routes(app):
         </body>
         </html>
         """
-        from fastapi.responses import HTMLResponse
         return HTMLResponse(html)
 
     @app.post("/login")
     async def login(request: Request):
         """Processa login."""
+        client_host = request.client.host if request.client else "unknown"
+        allowed, retry_after = login_limiter.check(client_host)
+        if not allowed:
+            return HTMLResponse(
+                "<h1>Muitas tentativas</h1><p>Tente novamente mais tarde.</p>",
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+            )
         form = await request.form()
-        username = form.get("username", "")
-        password = form.get("password", "")
+        username = str(form.get("username", ""))
+        password = str(form.get("password", ""))
 
-        # Validar credenciais
-        if username != UI_AUTH_USERNAME or not verify_password(password, UI_AUTH_PASSWORD_HASH):
-            from fastapi.responses import HTMLResponse
+        valid_user = hmac.compare_digest(username, UI_AUTH_USERNAME)
+        valid_password = verify_password(password, UI_AUTH_PASSWORD_HASH)
+        if not (valid_user and valid_password):
             html = """
             <!DOCTYPE html>
             <html>
@@ -275,11 +353,7 @@ def setup_auth_routes(app):
             """
             return HTMLResponse(html, status_code=401)
 
-        # Criar sessão
         session_token = session_manager.create_session(username)
-
-        # Definir cookie seguro
-        from fastapi.responses import RedirectResponse
         response = RedirectResponse("/", status_code=302)
         response.set_cookie(
             key="session_token",
@@ -287,9 +361,18 @@ def setup_auth_routes(app):
             httponly=True,
             secure=request.url.scheme == "https",
             samesite="strict",
-            max_age=UI_SESSION_TIMEOUT
+            max_age=UI_SESSION_TIMEOUT,
+            path="/",
         )
         return response
+
+    @app.get("/auth/csrf")
+    async def csrf_token(request: Request):
+        """Gera token CSRF para uma sessão autenticada."""
+        session_token = request.cookies.get("session_token")
+        if not session_manager.validate_session(session_token):
+            raise HTTPException(status_code=401, detail="Não autenticado")
+        return {"csrf_token": csrf_protection.generate_token(session_token)}
 
     @app.get("/logout")
     async def logout(request: Request):
@@ -298,9 +381,8 @@ def setup_auth_routes(app):
         if session_token:
             session_manager.destroy_session(session_token)
 
-        from fastapi.responses import RedirectResponse
         response = RedirectResponse("/login", status_code=302)
-        response.delete_cookie("session_token")
+        response.delete_cookie("session_token", path="/")
         return response
 
 

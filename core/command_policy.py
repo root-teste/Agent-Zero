@@ -35,7 +35,7 @@ _READ_PROGRAMS = {
     "get-process", "get-service", "get-childitem", "get-content", "get-computerinfo", "get-netipaddress",
     "get-nettcpconnection", "get-volume", "get-disk", "get-psdrive", "get-hotfix", "get-eventlog",
     "get-winevent", "test-netconnection", "ipconfig", "systeminfo", "tasklist", "netsh", "whoami.exe",
-    "echo", "printf", "true", "pwd", "which", "where", "type", "env-show", "cut", "sort", "uniq", "awk",
+    "echo", "printf", "true", "pwd", "which", "where", "type", "env-show", "cut", "sort", "uniq",
 }
 # Subcomandos que tornam programas "de leitura" em mudança/destruição.
 _SUB_READ = {
@@ -170,9 +170,42 @@ def classify(argv, os_family: str = "linux") -> str:
             risk = READ if prog in ("systemctl", "git", "qm", "pct", "zpool", "zfs", "tailscale", "ip") else CHANGE
         elif sub not in _SUB_READ.get(prog, set()):
             risk = CHANGE
+        if prog == "ip":
+            tail = positional[1:]
+            if any(a in ("del", "delete", "flush") for a in tail):
+                risk = DESTRUCTIVE
+            elif any(a in ("set", "add", "change", "replace", "append", "prepend", "up", "down",
+                           "save", "restore", "exec", "netns", "monitor") for a in tail):
+                risk = max(risk, CHANGE, key=ORDER.get)
+        if prog == "git" and sub in ("branch", "remote", "tag"):
+            if any(a in ("-d", "--delete", "--remove") for a in lowered) or \
+                    (len(positional) > 1 and positional[1] in ("remove", "rm", "delete")):
+                risk = DESTRUCTIVE
+            elif len(positional) > 1 or any(a in ("-m", "-M", "-c", "-C", "--move", "--copy",
+                                                   "--set-upstream-to", "--unset-upstream", "add", "set-url",
+                                                   "rename", "prune") for a in lowered):
+                risk = max(risk, CHANGE, key=ORDER.get)
+    elif prog == "awk":
+        # awk executa código arbitrário (system(), getline, redirecionamentos).
+        risk = CHANGE
     elif prog in _READ_PROGRAMS:
-        if prog == "find" and any(a in ("-delete", "-exec", "-execdir", "-ok") for a in lowered):
-            risk = DESTRUCTIVE if "-delete" in lowered else CHANGE
+        if prog == "find":
+            if any(a in ("-delete",) for a in lowered):
+                risk = DESTRUCTIVE
+            elif any(a in ("-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls")
+                     for a in lowered):
+                risk = CHANGE
+        elif prog == "sort":
+            if any(a in ("-o", "--output", "--compress-program") or a.startswith(("--output=", "--compress-program="))
+                   or (a.startswith("-") and not a.startswith("--") and "o" in a[1:]) for a in lowered):
+                risk = max(risk, CHANGE, key=ORDER.get)
+        elif prog == "journalctl":
+            if any(a.startswith("--vacuum") for a in lowered):
+                risk = DESTRUCTIVE
+            elif any(a in ("--rotate", "--flush", "--sync", "--relinquish-var", "--smart-relinquish-var",
+                           "--setup-keys", "--update-catalog") or a.startswith("--cursor-file")
+                     for a in lowered):
+                risk = max(risk, CHANGE, key=ORDER.get)
     else:
         risk = CHANGE  # desconhecido: perguntar
 

@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List
 from .. import models, database, schemas
+from ..rate_limiter import require_general_rate
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_general_rate)])
 
 # --- Endpoints de Áreas ---
 
@@ -22,7 +23,8 @@ def create_area(area: schemas.AreaCreate, db: Session = Depends(database.get_db)
 # --- Endpoints de Projetos ---
 
 @router.get("/projects/", response_model=List[schemas.Project])
-def read_projects(skip: int = 0, limit: int = 100, db: Session = Depends(database.get_db)):
+def read_projects(skip: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=200),
+                  db: Session = Depends(database.get_db)):
     return db.query(models.Project).offset(skip).limit(limit).all()
 
 @router.post("/projects/", response_model=schemas.Project)
@@ -36,7 +38,8 @@ def create_project(project: schemas.ProjectCreate, db: Session = Depends(databas
 # --- Endpoints de Tarefas ---
 
 @router.get("/tasks/", response_model=List[schemas.Task])
-def read_tasks(skip: int = 0, limit: int = 100, db: Session = Depends(database.get_db)):
+def read_tasks(skip: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=200),
+               db: Session = Depends(database.get_db)):
     return db.query(models.Task).offset(skip).limit(limit).all()
 
 @router.post("/tasks/", response_model=schemas.Task)

@@ -11,7 +11,7 @@ import threading
 from functools import wraps
 
 from sqlalchemy import create_engine
-from . import backup, migrations
+from . import backup, maintenance_lock, migrations
 from .runtime_paths import data_directory
 
 
@@ -145,7 +145,7 @@ def cancel():
 
 
 def _offline():
-    for port in (8000,):
+    for port in (8000, 8077, 8078):
         with socket.socket() as probe:
             probe.settimeout(0.5)
             if probe.connect_ex(("127.0.0.1", port)) == 0:
@@ -159,6 +159,14 @@ def apply_pending():
         raise RestoreUnavailable("Manutenção interrompida; confira o banco e a cópia anterior antes de iniciar.")
     if plan["status"] != "approved":
         return plan
+    try:
+        with maintenance_lock.ensure_no_writers():
+            return _apply_locked(plan)
+    except maintenance_lock.MaintenanceBusy:
+        raise RestoreUnavailable("Pare os serviços antes de restaurar o banco.") from None
+
+
+def _apply_locked(plan):
     _offline()
     current = backup.database_path()
     staged = _folder() / (str(uuid.UUID(plan["id"])) + ".db")

@@ -221,6 +221,23 @@ def test_check_lab_creates_baseline_then_alerts_only_changes(db, state, monkeypa
     assert sentinel.baseline("vm-sv1")["exposed"] == {"22": "sshd", "4444": "nc"}
 
 
+def test_baseline_rejects_path_traversal_and_unknown_hosts(db, state):
+    outside = state / "segredo.json"
+    outside.write_text(json.dumps({"token": "nao-vazar"}), encoding="utf-8")
+    baseline_dir = sentinel.home() / "baseline"
+    baseline_dir.mkdir(parents=True, exist_ok=True)
+    # Tenta sair da pasta baseline/ com host livre vindo do modelo.
+    result = sentinel.baseline("../../segredo")
+    assert result["baseline"] is None
+    assert "nao-vazar" not in json.dumps(result)
+
+    db.add(models.Node(id="vm-sv1", name="VM", os_family="linux", address="10.20.0.109"))
+    db.commit()
+    path = baseline_dir / "vm-sv1.json"
+    path.write_text(json.dumps({"host": "vm-sv1", "ok": True}), encoding="utf-8")
+    assert sentinel.baseline("10.20.0.109")["ok"] is True
+
+
 def test_runner_follows_when_another_sentinel_is_alive(state, monkeypatch):
     import os
     import time
@@ -394,6 +411,21 @@ def test_old_proposal_expires_instead_of_running(db, monkeypatch):
     task = _proposed(db, "node.exec", {"host": "vm-sv1", "argv": ["reboot"], "timeout": 60}, "destructive", hours_ago=13)
     out = agent_tasks.approve(db, task.id)
     assert out.status == "expired" and ran == []
+
+
+def test_old_plain_proposal_also_expires_instead_of_running(db, monkeypatch):
+    from datetime import timedelta
+    from core import agent_tasks, tools
+    from core.clock import utc_now
+    ran = []
+    monkeypatch.setattr(tools, "run", lambda tool_id, args: ran.append(tool_id) or {"ok": True})
+    task = agent_tasks.propose(db, None, "backup.create", "cópia antiga")
+    task.created_at = utc_now() - timedelta(hours=13)
+    db.commit()
+    out = agent_tasks.approve(db, task.id)
+    assert out.status == "expired" and ran == []
+    with pytest.raises(agent_tasks.TaskConflict):
+        agent_tasks.approve(db, task.id)
 
 
 @pytest.mark.parametrize("tool,args", [

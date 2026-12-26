@@ -19,7 +19,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import database, migrations, nodes
+from . import database, maintenance_lock, migrations, nodes
 
 logger = logging.getLogger(__name__)
 MAX_BODY = 256 * 1024
@@ -126,10 +126,11 @@ def main() -> None:
     import uvicorn
     from .mcp_server import _ensure_console  # mesmo cuidado com pythonw (sem stdout)
     _ensure_console("node_hub")
-    migrations.initialize_schema(database.engine)
-    host = os.getenv("NODE_HUB_HOST", "0.0.0.0")
-    port = int(os.getenv("NODE_HUB_PORT", "8078"))
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    with maintenance_lock.hold_service_lock():
+        migrations.initialize_schema(database.engine)
+        host = os.getenv("NODE_HUB_HOST", "0.0.0.0")
+        port = int(os.getenv("NODE_HUB_PORT", "8078"))
+        uvicorn.run(app, host=host, port=port, log_level="info")
 
 
 if __name__ == "__main__":

@@ -93,3 +93,116 @@ def test_live_registry_evicts_idle_sessions(client, monkeypatch):
     for i in ids:
         live._live(i)
     assert len(live.LIVES) == 2 and ids[0] not in live.LIVES
+
+
+# ---------------------------------------------------------------------------
+# Atomicidade das decisões e do ciclo do pedido (P1)
+# ---------------------------------------------------------------------------
+def test_claim_expires_permissions_before_marking_running(client):
+    live.LIVES.clear()
+    lv = live._live(_conversation(client))
+    lv.set_permissions("all")
+    lv.last_used -= live.PERMISSION_IDLE_S + 1
+    assert lv.claim() is True
+    assert lv.session.all_unlocked is False and lv.session.changes_unlocked is False
+    lv.cancel()
+    lv.finish_run()
+
+
+def test_confirmation_is_decided_only_once(client):
+    import threading
+
+    live.LIVES.clear()
+    lv = live._live(_conversation(client))
+    outcome = []
+    worker = threading.Thread(target=lambda: outcome.append(
+        lv._confirm({"kind": "exec", "tool": "node.exec"})))
+    worker.start()
+    for _ in range(200):
+        if lv.confirms() and lv.pending:
+            break
+        time.sleep(0.01)
+    key = next(iter(lv.pending))
+    assert lv.decide(key, "yes") is True
+    assert lv.decide(key, "no") is False          # segunda decisão não troca o veredicto
+    worker.join(5)
+    assert outcome == [True] and not lv.pending
+
+
+def test_cancel_releases_a_waiting_confirmation(client):
+    import threading
+
+    live.LIVES.clear()
+    lv = live._live(_conversation(client))
+    outcome = []
+
+    def ask():
+        try:
+            outcome.append(lv._confirm({"kind": "exec", "tool": "node.exec"}))
+        except live.Stop:
+            outcome.append("stop")
+
+    worker = threading.Thread(target=ask)
+    worker.start()
+    for _ in range(200):
+        if lv.pending:
+            break
+        time.sleep(0.01)
+    lv.cancel()
+    worker.join(5)
+    assert outcome == ["stop"] and not lv.pending
+
+
+def test_finish_run_publishes_end_and_clears_running(client):
+    live.LIVES.clear()
+    lv = live._live(_conversation(client))
+    assert lv.claim()
+    run = lv.begin_run()
+    lv._put({"type": "answer", "content": "pronto"})
+    lv.finish_run()
+    assert lv.running is False and lv.active_run(run) is False
+    events = lv.events_now(0)
+    assert events[-1]["type"] == "end" and events[-1]["run"] == run
+
+
+def test_async_stream_replays_events_and_ends(client):
+    import asyncio
+
+    live.LIVES.clear()
+    lv = live._live(_conversation(client))
+    assert lv.claim()
+    run = lv.begin_run()
+    lv._put({"type": "answer", "content": "pronto"})
+    lv.finish_run()
+
+    async def collect():
+        response = live._stream(lv, 0, run)
+        return [chunk async for chunk in response.body_iterator]
+
+    text = "".join(asyncio.run(collect()))
+    # O `end` interno é convertido no estado final (running=false) enviado à tela.
+    assert '"type": "answer"' in text and text.count('"type": "state"') == 2
+
+
+def test_async_stream_stops_when_client_disconnects(client):
+    import asyncio
+
+    live.LIVES.clear()
+    lv = live._live(_conversation(client))
+    assert lv.claim()
+    run = lv.begin_run()                      # pedido continua "rodando"
+
+    class Disconnected:
+        async def is_disconnected(self):
+            return True
+
+    async def collect():
+        response = live._stream(lv, 0, run, request=Disconnected())
+        return [chunk async for chunk in response.body_iterator]
+
+    try:
+        chunks = asyncio.run(collect())
+        assert len(chunks) == 1 and '"type": "state"' in chunks[0]
+    finally:
+        lv.cancel()
+        lv.finish_run()

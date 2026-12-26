@@ -10,7 +10,7 @@ import fnmatch
 import os
 from pathlib import Path, PureWindowsPath
 
-from . import command_policy, knowledge, local_model
+from . import brain_study, command_policy, knowledge, local_model
 from .config import settings
 
 LEARN_CHUNK = 5_000
@@ -133,18 +133,36 @@ def learn(db, path: str, skip: int = 0, progress=None) -> dict:
     files = _learnable(base)
     batch = files[skip:skip + MAX_LEARN_FILES]
     saved = dup = raw_chars = kept_chars = 0
-    done = []
+    done, skipped = [], []
     say = progress or (lambda text: None)
     say(f"{len(files)} arquivos na pasta; lendo {len(batch)} agora (do {skip + 1} ao {skip + len(batch)})")
     for index, f in enumerate(batch, 1):
+        # No segundo cérebro a fonte é sempre o caminho a partir da raiz do vault, seja qual
+        # for a subpasta pedida; assim a mesma nota não é estudada duas vezes sob nomes diferentes.
+        in_vault = brain_study.vault_path(f)
         try:
-            where = str(f.relative_to(base)) if base.is_dir() else f.name
+            where = in_vault or (f.relative_to(base).as_posix() if base.is_dir() else f.name)
         except ValueError:
             where = f.name
+        if in_vault and brain_study.excluded(in_vault):
+            skipped.append({"file": where, "reason": "excluída do estudo"})
+            continue
         try:
             body = _text(f)
         except (FileBlocked, OSError):
             continue
+        sha = brain_study.content_sha(body) if in_vault else None
+        if in_vault and brain_study.already_studied(db, where, sha):
+            skipped.append({"file": where, "reason": "já estudada"})
+            say(f"[{index}/{len(batch)}] {where}: já estudada, pulando")
+            continue
+        date = brain_study.note_date(where, body) if in_vault else None
+        low = bool(in_vault) and brain_study.demoted(in_vault)
+        source = {"file": where}
+        if sha:
+            source["sha"] = sha
+        if date:
+            source["date"] = date
         raw_chars += len(body)
         parts = len(range(0, min(len(body), LEARN_CHUNK * LEARN_MAX_CHUNKS), LEARN_CHUNK))
         say(f"[{index}/{len(batch)}] lendo {where} ({len(body) // 1000 or 1} mil caracteres, {parts} parte(s))")
@@ -158,9 +176,16 @@ def learn(db, path: str, skip: int = 0, progress=None) -> dict:
                 failed += 1
         n = 0
         for item in items[:knowledge.MAX_ITEMS_PER_COMPACT * 2]:
-            tags = [t for t in (item.get("tags") or []) if isinstance(t, str)][:5] + [f.stem[:30]]
-            r = knowledge.remember(db, str(item.get("text", "")), item.get("kind", "fact"), tags,
-                                   item.get("importance", 3), source={"file": where})
+            raw_tags = [t for t in (item.get("tags") or []) if isinstance(t, str)][:5] + [f.stem[:30]]
+            body_text = str(item.get("text", ""))
+            importance = item.get("importance", 3)
+            if in_vault:
+                raw_tags = brain_study.normalize_tags(raw_tags)
+                body_text = brain_study.dated(brain_study.scrub(body_text), date)
+                if low:
+                    importance = brain_study.DEMOTED_IMPORTANCE
+            r = knowledge.remember(db, body_text, item.get("kind", "fact"), raw_tags, importance,
+                                   source=dict(source))
             if r.get("saved"):
                 saved += 1
                 n += 1
@@ -177,7 +202,7 @@ def learn(db, path: str, skip: int = 0, progress=None) -> dict:
         done.append(entry)
     remaining = max(0, len(files) - skip - len(batch))
     return {"path": str(base), "files_total": len(files), "files_read": done, "items_saved": saved,
-            "duplicates": dup, "raw_chars": raw_chars, "kept_chars": kept_chars,
+            "duplicates": dup, "skipped": skipped, "raw_chars": raw_chars, "kept_chars": kept_chars,
             "compression": round(raw_chars / kept_chars, 1) if kept_chars else None,
             "remaining_files": remaining,
             "next": f"Chame memory.learn de novo com skip={skip + len(batch)}." if remaining else None}

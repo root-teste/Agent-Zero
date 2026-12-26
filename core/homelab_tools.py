@@ -22,6 +22,15 @@ class ServiceUnavailable(Exception):
     pass
 
 
+def _wazuh_tls_verify():
+    """TLS do Wazuh legado: CA explícita ou opt-in consciente; nunca False por omissão."""
+    if settings.WAZUH_API_CA:
+        return settings.WAZUH_API_CA
+    if settings.WAZUH_API_INSECURE_TLS:
+        return False
+    raise ServiceUnavailable("Defina WAZUH_API_CA com o certificado da CA da API.")
+
+
 # ============================================================================
 # SERVIÇOS FUNCIONANDO PERFEITAMENTE
 # ============================================================================
@@ -300,11 +309,12 @@ def homelab_wazuh_stats():
     3. Usar Bearer token para outras chamadas
     """
     try:
+        verify = _wazuh_tls_verify()
         # Passo 1: Obter JWT token
         auth_response = requests.post(
             f"https://{settings.LAB_HOST_APPS}:55000/security/user/authenticate",
             auth=("wazuh-wui", secret_value('integration_4')),
-            verify=False,
+            verify=verify,
             timeout=(3, 15)
         )
         
@@ -329,7 +339,7 @@ def homelab_wazuh_stats():
         manager_response = requests.get(
             f"https://{settings.LAB_HOST_APPS}:55000/manager/info",
             headers=headers,
-            verify=False,
+            verify=verify,
             timeout=(3, 10)
         )
         
@@ -346,7 +356,7 @@ def homelab_wazuh_stats():
         agents_response = requests.get(
             f"https://{settings.LAB_HOST_APPS}:55000/agents",
             headers=headers,
-            verify=False,
+            verify=verify,
             timeout=(3, 10)
         )
         
@@ -367,6 +377,11 @@ def homelab_wazuh_stats():
             "max_agents": manager_info.get("max_agents", "unknown"),
             "agents_count": len(agents),
             "active_agents": sum(1 for a in agents if a.get("status") == "active")
+        }
+    except ServiceUnavailable as exc:
+        return {
+            "available": False,
+            "error": str(exc)
         }
     except Exception as e:
         return {
@@ -434,7 +449,7 @@ def homelab_nextcloud_stats():
                 else:
                     result["api_access"] = "limited"
                     result["api_note"] = f"OCS API returned {ocs_response.status_code}"
-            except:
+            except requests.RequestException:
                 result["api_access"] = "limited"
                 result["api_note"] = "OCS API request failed"
             

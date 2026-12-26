@@ -366,6 +366,12 @@ def _ensure_console(name: str = "mcp_server") -> None:
 
 def main() -> None:
     _ensure_console()
+    from . import maintenance_lock
+    with maintenance_lock.hold_service_lock():
+        _run()
+
+
+def _run() -> None:
     import uvicorn
 
     host = os.getenv("MCP_HOST", "127.0.0.1")
