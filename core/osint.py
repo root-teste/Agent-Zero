@@ -22,6 +22,7 @@ import re
 import socket
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from urllib.parse import quote, urljoin, urlsplit
 
 import requests
@@ -397,12 +398,24 @@ def _charset(content_type: str, body: bytes) -> str:
         return "cp1252"
 
 
+class _TextOnly(HTMLParser):
+    """Só o texto da página. Um '>' ou uma tag dentro de um atributo não vaza para o texto."""
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
 def _text(body: bytes, encoding: str | None) -> tuple[str, str]:
     raw = body.decode(encoding or "utf-8", errors="replace")
     title = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
     clean = re.sub(r"(?is)<(script|style|noscript|svg|head)\b[^>]*>.*?</\1>", " ", raw)
-    clean = re.sub(r"(?s)<[^>]+>", " ", clean)
-    clean = re.sub(r"\s+", " ", html.unescape(clean)).strip()
+    parser = _TextOnly()
+    parser.feed(clean)
+    parser.close()
+    clean = re.sub(r"\s+", " ", " ".join(parser.parts)).strip()
     return html.unescape(title.group(1)).strip()[:200] if title else "", clean
 
 

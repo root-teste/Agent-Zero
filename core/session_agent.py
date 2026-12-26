@@ -134,6 +134,7 @@ class WikiArgs(_A):
 
 class WebSearchArgs(_A):
     query: str = Field(min_length=2, max_length=300)
+    news: bool = False
     period: str = Field(default="", pattern="^(day|month|year)?$")
 
 
@@ -515,8 +516,8 @@ def build_tools() -> dict[str, Tool]:
         Tool("osint.wiki", "resumo de enciclopédia aberta para checar um fato ou contexto", WikiArgs, OSINT,
              lambda s, a: osint.wiki(a.query, a.lang)),
         *([Tool("osint.search", "PESQUISA na web quando não há endereço: páginas e notícias sobre um assunto; "
-                                "period: day | month | year", WebSearchArgs, OSINT,
-                lambda s, a: web_search.search(a.query, a.period)),
+                                "news=true para notícias; period: day | month | year", WebSearchArgs, OSINT,
+                lambda s, a: web_search.search(a.query, a.period, news=a.news or web_search.wants_news(s.topic))),
            Tool("osint.verify", "CONFERE um fato na web: pesquisa, lê sites diferentes e devolve os trechos; claim = "
                                 "a afirmação ou pergunta; query = busca melhor, se precisar", VerifyArgs, OSINT,
                 lambda s, a: web_search.verify(a.claim, a.query, period=a.period,
@@ -987,6 +988,7 @@ class Session:
         working = self._context(user_text)
         started = time.monotonic()
         self.waited = 0.0
+        self._web_pages: dict[str, list[dict]] = {}
         self._run_started = started
         model_name = "?"
         invalid = 0
@@ -997,6 +999,15 @@ class Session:
             return self._loop(working, user_text, started, model_name, invalid, seen, used, challenged)
         finally:
             self._run_started = None
+
+    def _with_addresses(self, answer: str) -> str:
+        """O modelo local às vezes cita só o nome do site: acrescenta os endereços que a pesquisa trouxe."""
+        read, found = self._web_pages.get("osint.verify"), self._web_pages.get("osint.search")
+        if not answer or not (read or found) or re.search(r"https?://", answer):
+            return answer
+        title, pages = ("Páginas lidas", read) if read else ("Páginas encontradas na busca", found)
+        urls = list(dict.fromkeys(p["url"] for p in pages))[:5]
+        return f"{answer}\n\n{title}:\n" + "\n".join(f"- {u}" for u in urls)
 
     def _loop(self, working, user_text, started, model_name, invalid, seen, used, challenged):
         for _step in range(self.max_steps + 1):
@@ -1025,6 +1036,7 @@ class Session:
                     working.append({"role": "assistant", "content": answer})
                     working.append({"role": "user", "content": claim})
                     continue
+                answer = self._with_addresses(answer)
                 self.history.append({"role": "assistant", "content": answer})
                 self._save("assistant", answer, model_name)
                 return answer
@@ -1071,6 +1083,8 @@ class Session:
                 result = {"available": False, "error": str(exc)[:300]}
             except Exception as exc:  # noqa: BLE001 — nunca derrubar a sessão
                 result = {"available": False, "error": f"falha em {name}: {type(exc).__name__}"}
+            if name in ("osint.search", "osint.verify"):
+                self._web_pages.setdefault(name, []).extend(result.get("results") or result.get("sources") or [])
             payload = json.dumps(result, ensure_ascii=False, default=str)
             payload = command_policy.redact(payload, MAX_RESULT_CHARS)
             self.on_event("result", {"tool": name, "chars": len(payload), "result": result})
@@ -1092,7 +1106,7 @@ class Session:
                     answer = final["answer"].strip()
         except Exception:  # noqa: BLE001 — o fecho é cortesia
             answer = ""
-        answer = (answer + "\n\n" if answer else "") + (
+        answer = (self._with_addresses(answer) + "\n\n" if answer else "") + (
             "(Parei no limite de passos/tempo deste pedido. Diga 'continue' para seguir de onde parei.)")
         self.history.append({"role": "assistant", "content": answer})
         self._save("assistant", answer, model_name)

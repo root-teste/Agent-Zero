@@ -50,6 +50,37 @@ def test_empty_search_says_when_the_engines_were_the_problem(searx):
     assert "buscadores falharam" in web_search.search("assunto raro")["note"]
 
 
+def test_news_uses_the_news_engines_and_falls_back_to_pages(searx, monkeypatch):
+    searx.data["results"] = [row("https://jornal.com/a")]
+    assert web_search.search("notícias de IA no Brasil")["kind"] == "notícias"
+    assert web_search.search("IA no Brasil", news=True)["kind"] == "notícias"
+    assert [p.get("categories") for p in searx.sent] == ["news", "news"]
+    assert web_search.search("preço do gás")["kind"] == "páginas" and "categories" not in searx.sent[-1]
+    monkeypatch.setattr(web_search, "_searxng", lambda params: {
+        "results": [] if "categories" in params else [row("https://a.com/x")],
+        "unresponsive_engines": [["reuters", "erro"]] if "categories" in params else []})
+    r = web_search.search("notícias de IA")
+    assert r["kind"] == "páginas" and "páginas comuns" in r["note"] and r["engines_failed"] == ["reuters"]
+
+
+def web_turn(monkeypatch, question, call, answer):
+    replies = iter([json.dumps(call), json.dumps({"answer": answer})])
+    agent = session_agent.Session(confirm=lambda request: True)
+    monkeypatch.setattr(agent, "_decide", lambda working: (
+        agent._parse(raw := next(replies)), "teste", {"role": "assistant", "content": raw}))
+    return agent.ask(question)
+
+
+def test_answer_without_addresses_gets_the_ones_the_search_found(searx, monkeypatch):
+    searx.data["results"] = [row("https://jornal.com/a"), row("https://outro.org/b")]
+    call = {"tool": "osint.search", "args": {"query": "IA no Brasil"}}
+    answer = web_turn(monkeypatch, "quais as notícias de IA?", call, "Segundo o Jornal, saiu uma lei.")
+    assert answer.endswith("Páginas encontradas na busca:\n- https://jornal.com/a\n- https://outro.org/b")
+    assert searx.sent[0]["categories"] == "news"          # a pergunta falava em notícias, a consulta não
+    cited = "Saiu uma lei: https://jornal.com/a"
+    assert web_turn(monkeypatch, "o que há de IA?", call, cited) == cited
+
+
 @pytest.mark.parametrize("url,site", [("https://www.g1.globo.com/x", "globo.com"), ("https://a.b.com.br/", "b.com.br"),
                                       ("https://x.gov.br", "x.gov.br"), ("https://exemplo.pt/", "exemplo.pt")])
 def test_site_of(url, site):
@@ -161,3 +192,12 @@ def test_dns_ignores_cname_on_the_way(monkeypatch):
 def test_certs_ignores_other_domains_with_the_same_ending(monkeypatch):
     monkeypatch.setattr(osint, "_json", lambda url, **k: ([{"name_value": "a.exemplo.com\nmeuexemplo.com"}], url))
     assert [n["name"] for n in osint.certs("exemplo.com")["names"]] == ["a.exemplo.com"]
+
+
+@pytest.mark.parametrize("page,text", [
+    ('<p>antes <a title="x > y" href="/z">link</a> depois</p>', "antes link depois"),
+    ('<div data-html="<b>oculto</b> > fim">visível</div>', "visível"),
+    ("<!-- a > b --><p>1 &lt; 2 &amp; 3</p><script>if (a > b) {}</script>", "1 < 2 & 3"),
+])
+def test_attributes_do_not_leak_into_the_page_text(page, text):
+    assert osint._text(page.encode(), "utf-8")[1] == text

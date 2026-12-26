@@ -25,6 +25,7 @@ MAX_BODY = 2_000_000
 READ_DEADLINE = 45                   # segundos para ler todas as páginas de uma conferência
 MAX_SOURCES = 5
 PASSAGE_CHARS = 420
+_NEWS = re.compile(r"\b(noticias|manchetes|news|headlines)\b")
 PERIODS = ("day", "month", "year")
 _IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
@@ -98,15 +99,29 @@ def site_of(url: str) -> str:
     return ".".join(labels[-keep:])
 
 
-def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8) -> dict:
-    """Páginas encontradas para a consulta: título, endereço, resumo do buscador e data, quando houver."""
+def wants_news(text: str) -> bool:
+    return bool(_NEWS.search(_fold(text or "")))
+
+
+def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8, news: bool = False) -> dict:
+    """Páginas encontradas para a consulta: título, endereço, resumo do buscador e data, quando houver.
+
+    Com `news`, ou quando a consulta pede notícias, usa os buscadores de notícias; se eles não trouxerem nada,
+    repete na busca comum e avisa.
+    """
     q = _clean_query(query)
     params = {"q": q, "language": lang if re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?|all", lang or "") else "pt-BR"}
     if period:
         if period not in PERIODS:
             raise osint.OsintError("Período inválido (day, month ou year).")
         params["time_range"] = period
-    data = _searxng(params)
+    news = news or wants_news(q)
+    data = _searxng({**params, "categories": "news"} if news else params)
+    news_failed = []
+    no_news = news and not data.get("results")
+    if no_news:
+        news, news_failed = False, list(data.get("unresponsive_engines") or [])
+        data = _searxng(params)
     results, seen = [], set()
     for row in data.get("results") or []:
         url = str(row.get("url") or "")
@@ -120,10 +135,12 @@ def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8) ->
         results.append(item)
         if len(results) >= max(1, min(limit, 15)):
             break
-    failed = [str(e[0]) for e in data.get("unresponsive_engines") or [] if e]
-    out = {"query": q, "results": results, "engines_failed": failed[:8],
+    failed = [str(e[0]) for e in news_failed + list(data.get("unresponsive_engines") or []) if e]
+    out = {"query": q, "kind": "notícias" if news else "páginas", "results": results, "engines_failed": failed[:8],
            "note": "resumos do buscador servem para escolher páginas; confirme lendo a fonte",
            **osint._evidence("SearXNG do lab", "")}
+    if no_news:
+        out["note"] = "os buscadores de notícias não trouxeram nada; estas são páginas comuns. " + out["note"]
     if not results:
         out["note"] = ("os buscadores falharam; isso não quer dizer que o assunto não existe" if failed
                        else "nenhum resultado para esta consulta")
