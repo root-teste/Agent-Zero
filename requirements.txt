@@ -3,6 +3,7 @@ uvicorn
 sqlalchemy
 requests
 pandas
+numpy>=2,<3
 apscheduler>=3.11,<4
 python-dotenv
 typer
