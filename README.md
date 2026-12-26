@@ -166,6 +166,7 @@ Agent-Zero/
 - [Modelos locais](docs/MODELOS-LOCAIS.md)
 - [Escopo, memória e ações](docs/SEGURANCA-ESCOPO-E-ACOES.md)
 - [OSINT, sentinela e diagnóstico](docs/OSINT-E-SENTINELA.md)
+- [Pesquisa na web](docs/PESQUISA-NA-WEB.md)
 - [Fiabilidade da fila e do banco](docs/FIABILIDADE-INTERNA.md)
 - [Triagem de incidentes](docs/TRIAGEM-DE-INCIDENTES.md)
 - [Wazuh em modo leitura](docs/WAZUH-LEITURA.md)

@@ -25,7 +25,7 @@ Reúne e verifica informação **pública** sobre domínios, IPs públicos, URLs
 - Fontes sem chave. `_get` só fala com a lista `SOURCES`; `fetch`/`site` recusam endereços que resolvem para rede privada.
 - A delegação do Paperclip **não** recebe `osint.*` (a nuvem não dispara consultas externas).
 - Limites conhecidos: crt.sh cai com frequência (o dossiê segue e lista a fonte que falhou); `.casa`, `.local` etc. são
-  recusados; sem busca na web (não há buscador sem chave confiável) — a verificação parte de uma URL que você fornece.
+  recusados; a busca na web só existe com um SearXNG do lab configurado ([Pesquisa na web](PESQUISA-NA-WEB.md)).
 
 ## Sentinela (`core/sentinel.py`)
 O agente acordado. Estado em `<dados>/sentinel/`.

@@ -24,7 +24,7 @@ from typing import Any, Callable
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import (cloud_model, command_policy, database, desktop, diagnostics, file_tools, knowledge, lab_tools,
-               net_probe, osint, sentinel, local_model, models, net_client,
+               net_probe, osint, sentinel, local_model, models, net_client, web_search,
                network_memory, node_router, nodes, paperclip_client, tools as core_tools)
 from . import node_ssh
 from .clock import utc_now
@@ -130,6 +130,17 @@ class FetchArgs(_A):
 class WikiArgs(_A):
     query: str = Field(min_length=2, max_length=200)
     lang: str = Field(default="pt", max_length=3)
+
+
+class WebSearchArgs(_A):
+    query: str = Field(min_length=2, max_length=300)
+    period: str = Field(default="", pattern="^(day|month|year)?$")
+
+
+class VerifyArgs(_A):
+    claim: str = Field(min_length=4, max_length=300)
+    query: str = Field(default="", max_length=300)
+    period: str = Field(default="", pattern="^(day|month|year)?$")
 
 
 class CaseArg(_A):
@@ -342,7 +353,7 @@ BASE_TOOLS = ("node.health", "lab.sweep", "node.audit", "node.logs", "node.exec"
 # (palavras no pedido) -> ferramentas extras. Nome terminado em "." vale como prefixo.
 TOPIC_TOOLS = [
     (("osint", "domínio", "dominio", "whois", "subdom", "exposi", "exposto", "reputa", "investig", "dossi",
-      "verifi", "confira", "fonte", "site", "página", "pagina", "wayback", "shodan", "registr", ".com", ".br",
+      "verifi", "confira", "fonte", "pesquis", "internet", "na web", "notícia", "noticia", "site", "página", "pagina", "wayback", "shodan", "registr", ".com", ".br",
       ".net", ".org", "http", "wikip", "é verdade", "e verdade", "fato"), ("osint.",)),
     (("espere", "esperar", "aguard", "vigi", "acord", "alerta", "avise", "quando chegar", "fique de olho",
       "monitor", "caixa de entrada", "inbox", "mudou", "mudança", "mudanca", "desde"),
@@ -465,6 +476,14 @@ def build_tools() -> dict[str, Tool]:
              FetchArgs, OSINT, lambda s, a: osint.fetch(a.url, a.find)),
         Tool("osint.wiki", "resumo de enciclopédia aberta para checar um fato ou contexto", WikiArgs, OSINT,
              lambda s, a: osint.wiki(a.query, a.lang)),
+        *([Tool("osint.search", "PESQUISA na web quando não há endereço: páginas e notícias sobre um assunto; "
+                                "period: day | month | year", WebSearchArgs, OSINT,
+                lambda s, a: web_search.search(a.query, a.period)),
+           Tool("osint.verify", "CONFERE um fato na web: pesquisa, lê sites diferentes e devolve os trechos; claim = "
+                                "a afirmação ou pergunta; query = busca melhor, se precisar", VerifyArgs, OSINT,
+                lambda s, a: web_search.verify(a.claim, a.query, period=a.period,
+                                               progress=lambda t: s.on_event("progress", {"text": t})))]
+          if web_search.configured() else []),
         Tool("osint.cases", "dossiês já salvos", NoArgs, read, lambda s, a: osint.cases()),
         Tool("osint.case", "lê um dossiê salvo (nome de osint.cases)", CaseArg, read,
              lambda s, a: osint.case_read(a.name)),
@@ -699,6 +718,9 @@ class Session:
                 "público ou site use osint.dossier (ou as osint.* específicas); para conferir uma afirmação numa "
                 "página use osint.fetch com 'find'. Em OSINT cite sempre a fonte e a data da coleta que vêm no "
                 "resultado e separe o que foi verificado do que é inferência. Não há busca por pessoas."
+                + (" Sem endereço, para achar páginas ou notícias use osint.search; para conferir se algo é verdade "
+                   "ou responder com dado atual da internet use osint.verify e cite os endereços dos trechos."
+                   if web_search.configured() else "")
                 + chr(10))
 
     def _context(self, user_text: str) -> list[dict]:

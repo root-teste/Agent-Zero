@@ -1,0 +1,226 @@
+"""Pesquisa na web e conferência de fatos com várias fontes, para o OSINT do Agente Zero.
+
+- A busca usa um SearXNG do próprio lab (SEARXNG_URL); sem ele, as duas ferramentas não aparecem.
+- A pergunta sai do lab para os buscadores que o SearXNG consulta. Por isso fica atrás da liberação do OSINT e
+  é recusada quando contém segredo, IP privado, nome interno, e-mail ou CPF.
+- `verify` lê páginas de sites diferentes e devolve os trechos que tratam do assunto. Não dá veredito: quem
+  responde compara os trechos, e vários sites podem repetir a mesma origem.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor, wait
+from urllib.parse import urlsplit
+
+import requests
+from urllib3.exceptions import HTTPError
+
+from . import command_policy, osint
+
+MAX_BODY = 2_000_000
+READ_DEADLINE = 45                   # segundos para ler todas as páginas de uma conferência
+MAX_SOURCES = 5
+PASSAGE_CHARS = 420
+PERIODS = ("day", "month", "year")
+_IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_CPF = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
+_INTERNAL_NAME = re.compile(r"\b[\w-]+(?:" + "|".join(re.escape(s) for s in osint._INTERNAL_SUFFIX) + r")\b", re.I)
+_SECOND_LEVEL = {"com", "org", "gov", "net", "edu", "co", "ac", "jus", "leg", "mil", "blog", "art"}
+_STOPWORDS = frozenset(
+    "a ao aos as com como da das de do dos e ela ele em entre era essa esse esta este foi ha isso isto ja mais mas "
+    "na nas nao no nos o os ou para pela pelo por qual quais quando quanto quantos que quem se sem ser seu sua sao "
+    "sobre tem um uma voce the of and in on is are was were what when who how for to it at by from with this that "
+    "verdade confira verifique pesquise".split())
+
+
+def base_url() -> str:
+    return os.getenv("SEARXNG_URL", "").strip().rstrip("/")
+
+
+def configured() -> bool:
+    return bool(base_url())
+
+
+def _clean_query(value: str) -> str:
+    query = re.sub(r"\s+", " ", value or "").strip()
+    if not 2 <= len(query) <= 300:
+        raise osint.OsintError("Consulta inválida (2 a 300 caracteres).")
+    if command_policy.redact(query) != query:
+        raise osint.OsintError("A consulta parece conter um segredo; não envio para a internet.")
+    if _EMAIL.search(query) or _CPF.search(query):
+        raise osint.OsintError("A consulta contém e-mail ou CPF; não envio dado pessoal aos buscadores.")
+    for found in _IPV4.findall(query):
+        try:
+            private = not ipaddress.ip_address(found).is_global
+        except ValueError:
+            continue
+        if private:
+            raise osint.OsintError("A consulta contém um IP interno; refaça sem ele.")
+    if _INTERNAL_NAME.search(query):
+        raise osint.OsintError("A consulta contém um nome interno do lab; refaça sem ele.")
+    return query
+
+
+def _searxng(params: dict) -> dict:
+    base = base_url()
+    if not base:
+        raise osint.OsintError("Busca na web não configurada (SEARXNG_URL no .env).")
+    try:
+        with requests.Session() as s:
+            s.trust_env = False
+            r = s.get(base + "/search", params={**params, "format": "json"}, timeout=(4, 25),
+                      allow_redirects=False, stream=True, headers={"Accept": "application/json"})
+            body = r.raw.read(MAX_BODY, decode_content=True)
+    except (requests.RequestException, HTTPError) as exc:
+        raise osint.OsintError(f"O buscador não respondeu ({type(exc).__name__}).") from exc
+    if r.status_code == 403:
+        raise osint.OsintError("O SearXNG recusou: falta liberar 'json' em search.formats no settings.yml.")
+    if r.status_code != 200:
+        raise osint.OsintError(f"O buscador respondeu {r.status_code}.")
+    try:
+        data = json.loads(body)
+    except ValueError as exc:
+        raise osint.OsintError("O buscador devolveu algo que não é JSON.") from exc
+    if not isinstance(data, dict):
+        raise osint.OsintError("O buscador devolveu uma resposta inesperada.")
+    return data
+
+
+def site_of(url: str) -> str:
+    """Domínio principal, para não contar duas páginas do mesmo site como duas fontes."""
+    labels = (urlsplit(url).hostname or "").lower().split(".")
+    keep = 3 if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL else 2
+    return ".".join(labels[-keep:])
+
+
+def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8) -> dict:
+    """Páginas encontradas para a consulta: título, endereço, resumo do buscador e data, quando houver."""
+    q = _clean_query(query)
+    params = {"q": q, "language": lang if re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?|all", lang or "") else "pt-BR"}
+    if period:
+        if period not in PERIODS:
+            raise osint.OsintError("Período inválido (day, month ou year).")
+        params["time_range"] = period
+    data = _searxng(params)
+    results, seen = [], set()
+    for row in data.get("results") or []:
+        url = str(row.get("url") or "")
+        if urlsplit(url).scheme not in ("http", "https") or url.split("#")[0].rstrip("/") in seen:
+            continue
+        seen.add(url.split("#")[0].rstrip("/"))
+        item = {"title": str(row.get("title") or "")[:160], "url": url[:500], "site": site_of(url),
+                "snippet": command_policy.redact(str(row.get("content") or ""), 300)}
+        if row.get("publishedDate"):
+            item["published"] = str(row["publishedDate"])[:10]
+        results.append(item)
+        if len(results) >= max(1, min(limit, 15)):
+            break
+    failed = [str(e[0]) for e in data.get("unresponsive_engines") or [] if e]
+    out = {"query": q, "results": results, "engines_failed": failed[:8],
+           "note": "resumos do buscador servem para escolher páginas; confirme lendo a fonte",
+           **osint._evidence("SearXNG do lab", "")}
+    if not results:
+        out["note"] = ("os buscadores falharam; isso não quer dizer que o assunto não existe" if failed
+                       else "nenhum resultado para esta consulta")
+    return out
+
+
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+
+
+def keywords(text: str) -> list[str]:
+    words = re.findall(r"\w+", _fold(text))
+    return list(dict.fromkeys(w for w in words if w not in _STOPWORDS and (len(w) > 2 or w.isdigit())))
+
+
+def passages(text: str, terms: list[str], limit: int = 2) -> list[str]:
+    """Trechos do texto que reúnem mais termos da pergunta, na ordem em que aparecem."""
+    chunks, current = [], ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        for piece in (sentence[i:i + PASSAGE_CHARS] for i in range(0, len(sentence), PASSAGE_CHARS)):
+            if current and len(current) + len(piece) + 1 > PASSAGE_CHARS:
+                chunks.append(current)
+                current = piece
+            else:
+                current = f"{current} {piece}".strip()
+    if current:
+        chunks.append(current)
+    scored = []
+    for position, chunk in enumerate(chunks):
+        words = set(re.findall(r"\w+", _fold(chunk)))
+        hits = sum(t in words for t in terms)
+        if hits >= min(2, len(terms)) and hits:
+            scored.append((-hits, position, chunk))
+    best = sorted(scored)[:limit]
+    return [chunk for _, _, chunk in sorted(best, key=lambda item: item[1])]
+
+
+def _read(item: dict, terms: list[str]) -> dict:
+    r, _, title, text = osint.read_page(item["url"])
+    if r.status_code >= 400:
+        raise osint.OsintError(f"a página respondeu {r.status_code}")
+    found = [command_policy.redact(p, PASSAGE_CHARS) for p in passages(text, terms)]
+    out = {"site": site_of(r.url), "title": (title or item["title"])[:160], "url": r.url[:500], "passages": found,
+           "fetched_at": osint._now()}
+    if item.get("published"):
+        out["published"] = item["published"]
+    return out
+
+
+def verify(claim: str, query: str = "", sources: int = 4, period: str = "", progress=None) -> dict:
+    """Pesquisa uma afirmação ou pergunta, lê páginas de sites diferentes e devolve os trechos sobre o assunto."""
+    say = progress or (lambda text: None)
+    claim = _clean_query(claim)
+    terms = keywords(claim)
+    if not terms:
+        raise osint.OsintError("Escreva a afirmação com as palavras principais.")
+    wanted = max(2, min(sources, MAX_SOURCES))
+    say("pesquisando na web…")
+    found = search(query or claim, period=period, limit=15)
+    candidates, used = [], set()
+    for item in found["results"]:
+        if item["site"] not in used:
+            used.add(item["site"])
+            candidates.append(item)
+    candidates = candidates[:wanted + 2]          # duas de reserva para páginas que não abrem
+    say(f"lendo {len(candidates)} páginas…")
+    pages, failed = [], []
+    if candidates:
+        pool = ThreadPoolExecutor(max_workers=len(candidates))
+        try:
+            jobs = [(item, pool.submit(_read, item, terms)) for item in candidates]
+            wait([job for _, job in jobs], timeout=READ_DEADLINE)
+            for item, job in jobs:
+                if not job.done():
+                    failed.append({"url": item["url"], "why": "demorou demais"})
+                    continue
+                try:
+                    pages.append(job.result())
+                except osint.OsintError as exc:
+                    failed.append({"url": item["url"], "why": str(exc)[:120]})
+                except Exception as exc:  # noqa: BLE001 — uma página ruim não derruba a conferência
+                    failed.append({"url": item["url"], "why": type(exc).__name__})
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+    relevant, sites = [], set()
+    for page in pages:                            # dois endereços podem redirecionar para o mesmo site
+        if page["passages"] and page["site"] not in sites:
+            sites.add(page["site"])
+            relevant.append(page)
+    relevant = relevant[:wanted]
+    if len(relevant) >= 2:
+        note = ("compare os trechos: diga se confirmam, contradizem ou não respondem, e cite os endereços; "
+                "sites podem repetir a mesma origem")
+    elif relevant:
+        note = "só uma fonte tratou do assunto: não dê como confirmado"
+    else:
+        note = "nenhuma página lida trata do assunto: diga que não foi possível verificar"
+    return {"claim": claim, "query": found["query"], "sources_relevant": len(relevant), "note": note,
+            "sources": relevant, "pages_without_answer": len(pages) - len(relevant), "failed": failed[:4],
+            "engines_failed": found["engines_failed"], "fetched_at": osint._now()}
