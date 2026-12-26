@@ -17,7 +17,7 @@ _probe_cache: dict[str, tuple[float, bool]] = {}
 
 
 def hub_url() -> str:
-    return os.getenv("NODE_HUB_PUBLIC_URL", "http://10.20.0.104:8078")
+    return os.getenv("NODE_HUB_PUBLIC_URL", "https://10.20.0.104:8078")
 
 
 def _ssh_ok(target: str | None) -> bool:

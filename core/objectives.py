@@ -1,4 +1,6 @@
 """Objetivos privados e checkpoints. Retoma apenas por novo pedido; nunca executa ao arrancar."""
+import threading
+
 from sqlalchemy import select, update
 from . import models, inference_metrics
 from .clock import utc_now
@@ -6,6 +8,7 @@ from .database import SessionLocal
 
 MAX_EVENTS = 200
 TERMINAL = ("completed", "cancelled")
+_events_lock = threading.RLock()
 PLAN = ["Consultar evidência permitida, respeitando o orçamento.",
         "Responder com fontes e pendências ou propor uma ação específica.",
         "Aguardar aprovação de escrita e confirmação humana do critério de conclusão."]
@@ -58,7 +61,7 @@ def begin(db, conversation_id, goal, objective_id=None):
 
 
 def event(objective_id, kind, payload):
-    with SessionLocal() as db:
+    with _events_lock, SessionLocal() as db:
         item = get(db, objective_id)
         if item.status != "running" or len(item.events) >= MAX_EVENTS:
             raise ObjectiveConflict()
@@ -133,14 +136,15 @@ def close(db, objective_id, note, complete):
             allowed = ("done", "rejected", "cancelled")
             if linked is None or linked.status not in allowed:
                 raise ObjectiveConflict()
-    changed = db.execute(update(models.Objective).where(models.Objective.id == objective_id,
-        models.Objective.status == item.status).values(status="completed" if complete else "cancelled",
-        review_note=note.strip(), stop_reason="human_verified" if complete else "human_cancelled", updated_at=utc_now())).rowcount
-    if changed != 1:
-        db.rollback()
-        raise ObjectiveConflict()
-    db.commit()
-    db.refresh(item)
+    with _events_lock:
+        changed = db.execute(update(models.Objective).where(models.Objective.id == objective_id,
+            models.Objective.status == item.status).values(status="completed" if complete else "cancelled",
+            review_note=note.strip(), stop_reason="human_verified" if complete else "human_cancelled", updated_at=utc_now())).rowcount
+        if changed != 1:
+            db.rollback()
+            raise ObjectiveConflict()
+        db.commit()
+        db.refresh(item)
     return item
 
 

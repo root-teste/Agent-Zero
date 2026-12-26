@@ -76,3 +76,19 @@ def test_setup_uses_explicit_private_data_directory(monkeypatch, tmp_path):
         assert expected.stat().st_mode & 0o777 == 0o700
         assert (project / ".env").stat().st_mode & 0o777 == 0o600
     assert len(configured["SYSTEM_API_KEY"]) >= 32
+
+
+@pytest.mark.skipif(os.name == "nt", reason="permissões POSIX")
+def test_backup_files_and_directory_are_private(monkeypatch, tmp_path):
+    import sqlite3
+
+    source = tmp_path / "system.db"
+    with sqlite3.connect(source) as connection:
+        connection.execute("CREATE TABLE sample (id INTEGER)")
+    target = tmp_path / "backups"
+    monkeypatch.setattr(backup, "database_path", lambda: source)
+    monkeypatch.setattr(backup, "backup_directory", lambda: target)
+    result = backup.create_backup()
+    assert result["status"] == "ok" and result["integrity_verified"] is True
+    assert target.stat().st_mode & 0o777 == 0o700
+    assert Path(result["path"]).stat().st_mode & 0o777 == 0o600

@@ -8,7 +8,7 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from time import monotonic
-from threading import Event
+from threading import Event, Lock
 from urllib.parse import urlsplit
 
 import requests
@@ -62,22 +62,29 @@ class GenerationCancelled(Exception):
 
 
 # Registo global de gerações ativas, por conversa, para cancelamento externo.
-_active_generations = {}
+_active_generations: dict[int, Event] = {}
+_generations_lock = Lock()
 
 
 def register_generation(conversation_id: int) -> Event:
     cancel = Event()
-    _active_generations[conversation_id] = cancel
+    with _generations_lock:
+        previous = _active_generations.get(conversation_id)
+        if previous is not None:
+            previous.set()          # uma nova geração na mesma conversa cancela a anterior
+        _active_generations[conversation_id] = cancel
     return cancel
 
 
 def unregister_generation(conversation_id: int, cancel: Event) -> None:
-    if _active_generations.get(conversation_id) is cancel:
-        _active_generations.pop(conversation_id, None)
+    with _generations_lock:
+        if _active_generations.get(conversation_id) is cancel:
+            _active_generations.pop(conversation_id, None)
 
 
 def cancel_generation(conversation_id: int) -> bool:
-    cancel = _active_generations.pop(conversation_id, None)
+    with _generations_lock:
+        cancel = _active_generations.pop(conversation_id, None)
     if cancel is None:
         return False
     cancel.set()
@@ -140,12 +147,16 @@ def chat_tools(messages, model=None, tools=None):
     _ensure_ready()
     model = _validate_model(model)
     try:
+        deadline = _generation_deadline.get()
+        remaining = 180 if deadline is None else deadline - monotonic()
+        if remaining <= 0:
+            raise GenerationBudgetExceeded("O orçamento de tempo da tarefa terminou.")
         with requests.Session() as session:
             session.trust_env = False
             inference_metrics.transport_started()
             response = session.post(settings.OLLAMA_URL.rstrip("/") + "/api/chat",
                                     json=_tool_payload(messages, model, tools or []),
-                                    timeout=(3, 180), allow_redirects=False)
+                                    timeout=(min(3, remaining), min(180, remaining)), allow_redirects=False)
         if response.status_code == 500:
             raise ToolCallUnparsed("O Ollama não conseguiu interpretar a chamada de ferramenta do modelo.")
         if response.status_code != 200:
@@ -159,6 +170,9 @@ def chat_tools(messages, model=None, tools=None):
     except ModelUnavailable:
         raise
     except (requests.RequestException, ValueError, KeyError, TypeError):
+        deadline = _generation_deadline.get()
+        if deadline is not None and monotonic() >= deadline:
+            raise GenerationBudgetExceeded("O orçamento de tempo da tarefa terminou.") from None
         raise ModelUnavailable("Não foi possível obter uma resposta válida do modelo local.") from None
 
 

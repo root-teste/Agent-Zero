@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from . import database, nodes
-from .net_client import _PRIVATE
+from .net_client import _PRIVATE, _private_ip
 
 COMMON_PORTS = [22, 53, 80, 443, 445, 3000, 3389, 5432, 8006, 8080, 8443, 9090]
 MAX_PORTS = 30
@@ -42,10 +42,15 @@ def _target(host: str) -> tuple[str, str]:
                 address = socket.gethostbyname(raw)
             except OSError as exc:
                 raise ProbeBlocked("Não consegui resolver esse nome.") from exc
-    ip = ipaddress.ip_address(address)
-    if not any(ip in net for net in _PRIVATE):
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError as exc:
+        raise ProbeBlocked("Endereço inválido.") from exc
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if not _private_ip(ip):
         raise ProbeBlocked("Só verifico aparelhos da rede própria (RFC1918/Tailscale).")
-    return raw, address
+    return raw, str(ip)
 
 
 def _open(address: str, port: int) -> tuple[int, bool, float | None]:
@@ -71,12 +76,18 @@ def check(host: str, ports: list[int] | None = None) -> dict:
 def tls(host: str, port: int = 443) -> dict:
     """Certificado TLS de um serviço próprio: para quem é, quem emitiu e quantos dias faltam."""
     from cryptography import x509
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        raise ProbeBlocked("Porta inválida.") from None
+    if not 1 <= port <= 65535:
+        raise ProbeBlocked("Porta inválida.")
     label, address = _target(host)
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE          # só lemos o certificado; nada é enviado
     try:
-        with socket.create_connection((address, int(port)), timeout=4) as sock:
+        with socket.create_connection((address, port), timeout=4) as sock:
             with ctx.wrap_socket(sock, server_hostname=label if not label[0].isdigit() else None) as tls_sock:
                 der = tls_sock.getpeercert(binary_form=True)
                 version = tls_sock.version()
@@ -107,4 +118,4 @@ def dns(name: str) -> dict:
         return {"name": raw, "resolved": False}
     addresses = sorted({i[4][0] for i in infos})
     return {"name": raw, "resolved": True, "addresses": addresses[:12],
-            "private": all(any(ipaddress.ip_address(a) in n for n in _PRIVATE) for a in addresses)}
+            "private": all(_private_ip(ipaddress.ip_address(a)) for a in addresses)}

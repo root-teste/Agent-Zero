@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 from .. import delegation, models, public_agent
 from ..config import settings
 from ..database import get_db
+from ..rate_limiter import require_general_rate
 
-router = APIRouter(prefix="/delegations")
+router = APIRouter(prefix="/delegations", dependencies=[Depends(require_general_rate)])
 
 
 class Approval(BaseModel):

@@ -29,6 +29,7 @@ def test_worker_retries_report_without_rerunning_script():
         assert daemon.run_once()
         assert execute.call_count == 1
         assert post.call_count == 3
+        assert post.call_args_list[0].kwargs["timeout"] == 15
 
 
 def test_worker_refuses_disabled_execution(monkeypatch):

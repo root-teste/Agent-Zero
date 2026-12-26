@@ -29,5 +29,5 @@ def wazuh_status(request: Request):
     require_general_rate(request)
     try:
         return wazuh.snapshot()
-    except wazuh.WazuhUnavailable as exc:
-        raise HTTPException(503, str(exc)) from None
+    except wazuh.WazuhUnavailable:
+        raise HTTPException(503, "Consulta Wazuh indisponível.") from None

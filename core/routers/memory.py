@@ -1,10 +1,11 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import memory
 from ..config import settings
+from ..rate_limiter import require_general_rate
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_general_rate)])
 
 
 class SearchRequest(BaseModel):

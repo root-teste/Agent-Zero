@@ -12,8 +12,9 @@ from .. import database, models, schemas, queue_service
 from .. import arguments
 from ..clock import utc_now
 from ..security import require_script_execution
+from ..rate_limiter import require_general_rate
 
-router = APIRouter(dependencies=[Depends(require_script_execution)])
+router = APIRouter(dependencies=[Depends(require_script_execution), Depends(require_general_rate)])
 
 class ClaimRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

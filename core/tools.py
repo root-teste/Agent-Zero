@@ -143,11 +143,10 @@ def config_status():
 
 
 def backup_status():
-    """Lista de backups disponíveis sem conteúdo."""
+    """Lista de backups disponíveis sem conteúdo nem caminhos internos."""
     from . import backup
     items = backup.list_backups()
-    return {"available": len(items), "backups": items[:20],
-            "directory": str(backup.backup_directory())}
+    return {"available": len(items), "backups": items[:20]}
 
 
 def create_backup():

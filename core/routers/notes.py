@@ -2,8 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
 from .. import models, database, schemas
+from ..rate_limiter import require_general_rate
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_general_rate)])
 
 @router.get("/notes/", response_model=List[schemas.Note])
 def list_notes(db: Session = Depends(database.get_db)):

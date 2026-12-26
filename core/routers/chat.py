@@ -1,5 +1,6 @@
 """Conversa persistente com streaming real (SSE), cancelamento, paginação e tarefas propostas."""
 import json
+import logging
 import threading
 from contextlib import nullcontext
 from typing import Literal
@@ -20,6 +21,7 @@ from ..logging_config import audit
 from ..rate_limiter import require_chat_rate, require_general_rate
 
 router = APIRouter(prefix="/chat")
+logger = logging.getLogger(__name__)
 generation_lock = threading.Lock()
 NO_MEMORY_EVIDENCE = "Não encontrei uma fonte local correspondente a este pedido. Não posso confirmar essa informação com base no segundo cérebro."
 
@@ -101,8 +103,11 @@ def history(request: Request, conversation_id: int, limit: int = 50, before: int
 
 
 @router.post("/conversations/{conversation_id}/cancel")
-def cancel_generation(conversation_id: int):
+def cancel_generation(request: Request, conversation_id: int, db: Session = Depends(get_db)):
     """Cancela a geração em curso para esta conversa."""
+    require_general_rate(request)
+    if not db.get(models.Conversation, conversation_id):
+        raise HTTPException(404, "Conversa não encontrada")
     cancelled = local_model.cancel_generation(conversation_id)
     if not cancelled:
         raise HTTPException(404, "Nenhuma geração ativa para esta conversa")
@@ -379,11 +384,13 @@ def _stream_events(conversation_id, body, profile):
     except local_model.ModelUnavailable:
         persist_db.rollback()
         yield _sse({"type": "error", "error": "O modelo local está indisponível"})
-    except HTTPException as exc:
+    except HTTPException:
         persist_db.rollback()
-        yield _sse({"type": "error", "error": str(exc.detail)})
+        logger.info("chat: geração recusada na validação (conv %s)", conversation_id)
+        yield _sse({"type": "error", "error": "Não foi possível iniciar a geração para esta conversa."})
     except Exception:
         persist_db.rollback()
+        logger.exception("chat: geração falhou (conv %s)", conversation_id)
         yield _sse({"type": "error", "error": "Geração indisponível"})
     finally:
         if generator is not None and hasattr(generator, "close"):
