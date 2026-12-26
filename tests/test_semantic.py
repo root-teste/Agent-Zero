@@ -88,6 +88,20 @@ def test_identifier_with_digits_is_kept_even_when_text_is_about_something_else(d
     assert [i["id"] for i in knowledge.recall(db, "backup do hp7550")["items"]] == [item]
 
 
+@pytest.mark.parametrize("question", ["backup do Grafana", "backup do grafana"])
+def test_proper_name_is_kept_in_any_case(db, question):
+    item = add(db, "Placa de vídeo: usada por Jellyfin, Grafana e Immich.")[0]
+    semantic.sync(db)
+    assert [i["id"] for i in knowledge.recall(db, question)["items"]] == [item]
+
+
+def test_common_noun_is_not_a_name(db):
+    add(db, "Capital de giro cobre a placa de vídeo.", "A capital de giro da RTX é revista em janeiro.")
+    semantic.sync(db)
+    assert not knowledge._is_name(db, "capital")
+    assert not knowledge.recall(db, "backup da capital")["items"]
+
+
 def test_disabled_keeps_word_search_and_never_calls_model(db, monkeypatch):
     add(db, "O Grafana usa a porta 3000.")
     monkeypatch.setattr(settings, "SEMANTIC_MEMORY_ENABLED", False)

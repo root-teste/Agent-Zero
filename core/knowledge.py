@@ -35,9 +35,8 @@ RECALL_TOKEN_BUDGET = 900
 # ainda entra por volta da 4ª posição, mesmo com muitos itens parecidos em significado.
 RRF_K = 10
 WORDS_WEIGHT = 0.8
-# Um acerto só por palavra ("capital" em "capital de giro") precisa de semelhança mínima para entrar: o limite
-# da busca por significado menos esta folga.
-WORDS_SLACK = 0.1
+NAME_SAMPLE = 100              # itens lidos por palavra para decidir se ela é um nome próprio
+NAME_SHARE = 0.8               # parte das ocorrências, no meio de frases, com maiúscula
 # Palavras de ligação e de pergunta: casam com quase tudo e não dizem o assunto. Já sem acentos (ver _norm).
 STOPWORDS = frozenset("""
     a ao aos aquela aquele aquilo as ate cada com como cujo da das de dela dele deles depois do dos e ela elas ele eles
@@ -226,15 +225,44 @@ def remember(db, body: str, kind: str = "fact", tags=None, importance: int = 3, 
 # ---------------------------------------------------------------------------
 # Recuperação
 # ---------------------------------------------------------------------------
-def _on_topic(query: str, row, indexed: tuple | None) -> bool:
-    """O item achado por palavra trata do assunto? Na dúvida (ainda sem vetor válido), fica."""
-    if indexed is None or indexed[0] != semantic_index.text_hash(row.text):
-        return True
-    if indexed[1] >= settings.SEMANTIC_MIN_SCORE - WORDS_SLACK:
-        return True
-    # Nome de máquina, porta ou modelo (tem dígito) é pedido exato: vale mesmo num texto longo sobre outra coisa.
-    body = set(_norm(row.text).split())
-    return any(len(w) > 2 and any(c.isdigit() for c in w) and w in body for w in _norm(query).split())
+def _is_name(db, word: str) -> bool:
+    """A palavra é usada na memória como nome próprio? Vale também quando a pergunta vem em minúsculas."""
+    seen = capital = 0
+    rows = db.execute(text("SELECT k.text FROM knowledge_fts JOIN knowledge_items k ON k.id = knowledge_fts.rowid "
+                           "WHERE knowledge_fts MATCH :q LIMIT :lim"),
+                      {"q": f'text : "{word}"', "lim": NAME_SAMPLE}).scalars()
+    for body in rows:
+        # Sem acentos e com o mesmo comprimento, para as posições valerem.
+        plain = "".join(unicodedata.normalize("NFD", c)[0] for c in unicodedata.normalize("NFC", body))
+        for match in re.finditer(rf"\b{re.escape(word)}\b", plain, re.IGNORECASE):
+            before = plain[:match.start()].rstrip(" \t\"'`*_([")
+            if not before or before[-1] in ".!?:;\n•-–—":
+                continue      # início de frase tem maiúscula de qualquer forma
+            seen += 1
+            capital += match.group()[0].isupper()
+    return bool(seen) and capital / seen >= NAME_SHARE
+
+
+def _on_topic(db, query: str, lexical: list, similarity: dict) -> list:
+    """Dos itens achados por palavra, os que tratam do assunto ("capital" também acha "capital de giro").
+
+    Fica o item parecido com a pergunta, o que ainda não tem vetor válido e o que contém um nome pedido:
+    termo com dígito (máquina, porta, modelo) ou nome próprio. Uma lista de serviços pouco se parece com
+    "onde roda o Grafana?", mas responde."""
+    names = None
+    kept = []
+    for row in lexical:
+        digest, score = similarity.get(row.id, (None, 0.0))
+        if digest != semantic_index.text_hash(row.text) or score >= settings.SEMANTIC_MIN_SCORE:
+            kept.append(row)
+            continue
+        if names is None:
+            words = [w for w in dict.fromkeys(_norm(query).split()) if len(w) > 2 and w not in STOPWORDS][:12]
+            fts = _fts_available(db)
+            names = {w for w in words if any(c.isdigit() for c in w) or (fts and _is_name(db, w))}
+        if names.intersection(_norm(row.text).split()):
+            kept.append(row)
+    return kept
 
 
 def _fuse(db, query: str, lexical: list, k: int) -> list | None:
@@ -243,7 +271,7 @@ def _fuse(db, query: str, lexical: list, k: int) -> list | None:
     if found is None:
         return None
     hits, similarity = found
-    lexical = [r for r in lexical if _on_topic(query, r, similarity.get(r.id))]
+    lexical = _on_topic(db, query, lexical, similarity)
     known = {r.id: r for r in lexical}
     new = [item_id for item_id, _, _ in hits if item_id not in known]
     if new:
