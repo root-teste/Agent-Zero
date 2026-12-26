@@ -1,6 +1,6 @@
 """az chat — conversa contínua com o Agente Zero no terminal.
 
-  python -m cli.chat            (ou ./iniciar-chat.sh no Linux, .\\Iniciar-Chat.ps1 no Windows)
+  python -m cli.chat            (ou ./scripts/linux/iniciar-chat.sh no Linux, .\\scripts\\windows\\Iniciar-Chat.ps1 no Windows)
 
 A conversa dura até você sair (/sair, Ctrl+D) ou fechar a janela. Durante a conversa o agente
 consulta, roda comandos nos aparelhos, chama agentes do Paperclip, faz requisições e vê/controla a tela.

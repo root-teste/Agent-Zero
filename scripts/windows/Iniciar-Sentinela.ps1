@@ -3,5 +3,5 @@
 #   $env:SENTINEL_LAB = "false"        -> só arquivos, sem vigiar os aparelhos
 #   $env:SENTINEL_LAB_MINUTES = "15"   -> intervalo da vigília do lab
 $ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
+Set-Location (Resolve-Path "$PSScriptRoot\..\..")
 & ".\.venv\Scripts\python.exe" -m core.sentinel

@@ -1,9 +1,9 @@
 # Faz o Ollama, o Node Hub e o Sentinela iniciarem junto com o Windows (sem janela).
 # VOCÊ roda este script — o assistente não instala inicialização automática por conta própria.
 #
-#   .\Instalar-Autostart.ps1                 instala os três
-#   .\Instalar-Autostart.ps1 -Remover        desfaz
-#   .\Instalar-Autostart.ps1 -Somente Ollama,Sentinela
+#   .\scripts\windows\Instalar-Autostart.ps1                 instala os três
+#   .\scripts\windows\Instalar-Autostart.ps1 -Remover        desfaz
+#   .\scripts\windows\Instalar-Autostart.ps1 -Somente Ollama,Sentinela
 #
 # Cria arquivos .vbs em shell:startup (UTF-16, como o do MCP). Nada roda como administrador.
 param(
@@ -11,7 +11,7 @@ param(
     [ValidateSet("Ollama", "NodeHub", "Sentinela")] [string[]]$Somente = @("Ollama", "NodeHub", "Sentinela")
 )
 $ErrorActionPreference = "Stop"
-$root = $PSScriptRoot
+$root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $startup = [Environment]::GetFolderPath("Startup")
 $pythonw = Join-Path $root ".venv\Scripts\pythonw.exe"
 $ollama = (Get-Command ollama -ErrorAction SilentlyContinue).Source

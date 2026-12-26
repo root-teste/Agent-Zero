@@ -17,7 +17,7 @@ Uma transcrição só é enviada uma vez por resultado na sessão da interface. 
 
 ## Síntese e configuração
 
-Piper 1.8.0 instalado num ambiente próprio fora do repositório, com dependências registadas em requirements-voice-lock.txt. Usa CPU e ONNX Runtime, sem descarregar pesos nem recorrer à nuvem durante o pedido. Não modifica o ambiente Whisper/HiDock.
+Piper 1.8.0 instalado num ambiente próprio fora do repositório, com dependências registadas em requirements/voice-lock.txt. Usa CPU e ONNX Runtime, sem descarregar pesos nem recorrer à nuvem durante o pedido. Não modifica o ambiente Whisper/HiDock.
 
 ```dotenv
 AGENT_ZERO_ENABLE_SPEECH=false
@@ -100,6 +100,6 @@ Classificação inteiramente local com langdetect 1.0.9, perfis incluídos no pa
 
 Usa voz inglesa quando o classificador identifica inglês acima do limiar de seleção; cumprimentos ingleses comuns têm tratamento explícito. Em conteúdo ambíguo, numérico ou não suportado, usa pt-BR. O limiar não é uma garantia de acurácia. Textos muito curtos e mistos podem exigir correção manual. Não há voz de Portugal nem fallback silencioso de inglês para português quando falta um modelo.
 
-Fonte do classificador: https://github.com/Mimino666/langdetect . Dependência incluída em requirements.txt e requirements-lock.txt, sem alterar o ambiente Piper.
+Fonte do classificador: https://github.com/Mimino666/langdetect . Dependência incluída em requirements/base.txt e requirements/lock.txt, sem alterar o ambiente Piper.
 
 Verificação final: 259 testes aprovados na suíte completa e serviços reiniciados. Ensaio real sem informar language à API: pedido de inglês ao Qwen gerou resposta inglesa e síntese en-US (HTTP 200, 7,62 s de áudio); pedido de português brasileiro gerou resposta portuguesa e síntese pt-BR (HTTP 200, 6,84 s de áudio). Testes de interface verificaram modo automático como padrão e precedência da seleção manual.

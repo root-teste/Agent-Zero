@@ -3,16 +3,16 @@
 # VOCÊ roda este script; o assistente não instala inicialização automática por conta própria.
 # Nada roda como root. As unidades ficam em ~/.config/systemd/user/agent-zero-*.service.
 #
-#   ./instalar-autostart.sh --mostrar                 mostra as unidades, sem gravar nada
-#   ./instalar-autostart.sh                           grava as unidades (api, sentinela)
-#   ./instalar-autostart.sh --ativar                  grava, habilita no login e inicia agora
-#   ./instalar-autostart.sh --somente api,nodehub     escolhe quais (api, sentinela, nodehub)
-#   ./instalar-autostart.sh --remover                 para, desabilita e apaga as unidades
+#   ./scripts/linux/instalar-autostart.sh --mostrar                 mostra as unidades, sem gravar nada
+#   ./scripts/linux/instalar-autostart.sh                           grava as unidades (api, sentinela)
+#   ./scripts/linux/instalar-autostart.sh --ativar                  grava, habilita no login e inicia agora
+#   ./scripts/linux/instalar-autostart.sh --somente api,nodehub     escolhe quais (api, sentinela, nodehub)
+#   ./scripts/linux/instalar-autostart.sh --remover                 para, desabilita e apaga as unidades
 #
 # A API sobe só em 127.0.0.1:8000. O Node Hub escuta na LAN (0.0.0.0:8078) e por isso fica fora do padrão.
 # A API pede o ollama.service (Wants/After); a unidade do Ollama é instalada à parte (docs/LINUX.md).
 set -euo pipefail
-root="$(dirname "$(readlink -f "$0")")"
+root="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 python="$root/.venv/bin/python"
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mode=gravar

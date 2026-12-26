@@ -1,4 +1,4 @@
-# ai_clients/ollama_bridge.py
+# cli/ollama_bridge.py
 import requests
 import json
 import re
