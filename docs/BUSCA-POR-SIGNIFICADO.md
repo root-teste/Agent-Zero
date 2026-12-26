@@ -23,6 +23,17 @@ python -m core.semantic compare "existe cópia de segurança?"   # antes x depoi
 
 Se vierem itens sem relação, suba `SEMANTIC_MIN_SCORE`; se faltarem, baixe. O valor certo depende do modelo. Trocar `OLLAMA_EMBED_MODEL` exige indexar de novo.
 
+## Medição
+
+Em 26/12/2026, com `bge-m3` no processador, 40 fatos fictícios em português e 36 perguntas (a maioria sem repetir as palavras do fato):
+
+| | Só palavras | Palavras + significado |
+|---|---|---|
+| Fato certo em 1º | 4 de 36 | 24 de 36 |
+| Fato certo entre os 6 primeiros | 6 de 36 | 31 de 36 |
+
+Em 8 perguntas sem relação com a memória, vieram 11 itens no total, contra 6 só por palavras. É uma amostra pequena e escrita junto com o código; confira com `compare` na sua memória. O `qwen3-embedding:0.6b` ocupa metade do disco, mas acertou menos.
+
 ## Como funciona
 
 - Os vetores são gerados pelo Ollama em loopback, no processador por padrão (`OLLAMA_EMBED_CPU=true`), e nada sai da máquina.

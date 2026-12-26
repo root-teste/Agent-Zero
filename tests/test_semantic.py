@@ -59,6 +59,14 @@ def test_item_found_by_both_searches_comes_first(db):
     assert knowledge.recall(db, "cópia de segurança do banco")["items"][0]["id"] == both
 
 
+def test_exact_word_match_survives_many_similar_items(db):
+    add(db, *[f"O backup número {i} terminou." for i in range(30)])
+    exact = add(db, "O hp7550 fica no corredor.")[0]
+    semantic.sync(db)
+    ids = [i["id"] for i in knowledge.recall(db, "cópia de segurança hp7550", k=6)["items"]]
+    assert exact in ids and len(ids) == 6
+
+
 def test_disabled_keeps_word_search_and_never_calls_model(db, monkeypatch):
     add(db, "O Grafana usa a porta 3000.")
     monkeypatch.setattr(settings, "SEMANTIC_MEMORY_ENABLED", False)

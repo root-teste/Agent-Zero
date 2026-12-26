@@ -29,7 +29,11 @@ ROW_OVERHEAD_BYTES = 180       # linha SQLite + índice FTS por item (aprox.)
 MAX_ITEMS_PER_COMPACT = 24
 MAX_ITEM_CHARS = 600
 RECALL_TOKEN_BUDGET = 900
-RRF_K = 60                     # fusão por posição (reciprocal rank fusion): dispensa comparar bm25 com cosseno
+# Fusão por posição (reciprocal rank fusion): dispensa comparar bm25 com cosseno. As palavras pesam menos
+# porque "onde"/"como" também contam como acerto; com K baixo, o melhor item só por palavras (nome de máquina, modelo)
+# ainda entra por volta da 4ª posição, mesmo com muitos itens parecidos em significado.
+RRF_K = 10
+WORDS_WEIGHT = 0.8
 KINDS = ("fact", "procedure", "episode", "summary")
 
 EXTRACT_PROMPT = (
@@ -224,11 +228,11 @@ def _fuse(db, query: str, lexical: list, k: int) -> list | None:
     current = [known[item_id] for item_id, digest, _ in hits
                if item_id in known and semantic_index.text_hash(known[item_id].text) == digest]
     points: dict[int, float] = {}
-    for ranking in (lexical, current):
+    for weight, ranking in ((WORDS_WEIGHT, lexical), (1.0, current)):
         for position, row in enumerate(ranking):
-            points[row.id] = points.get(row.id, 0.0) + 1 / (RRF_K + position + 1)
+            points[row.id] = points.get(row.id, 0.0) + weight / (RRF_K + position + 1)
     # A importância só desempata: vale no máximo cerca de uma posição na lista.
-    return sorted((known[i] for i in points), key=lambda r: -(points[r.id] + 0.00005 * r.importance))
+    return sorted((known[i] for i in points), key=lambda r: -(points[r.id] + 0.0005 * r.importance))
 
 
 def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, touch: bool = True,
