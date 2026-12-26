@@ -517,7 +517,9 @@ def build_tools() -> dict[str, Tool]:
              lambda s, a: osint.wiki(a.query, a.lang)),
         *([Tool("osint.search", "PESQUISA na web quando não há endereço: páginas e notícias sobre um assunto; "
                                 "news=true para notícias; period: day | month | year", WebSearchArgs, OSINT,
-                lambda s, a: web_search.search(a.query, a.period, news=a.news or web_search.wants_news(s.topic))),
+                lambda s, a: web_search.search_and_read(
+                    a.query, a.period, news=a.news or web_search.wants_news(s.topic),
+                    progress=lambda t: s.on_event("progress", {"text": t}))),
            Tool("osint.verify", "CONFERE um fato na web: pesquisa, lê sites diferentes e devolve os trechos; claim = "
                                 "a afirmação ou pergunta; query = busca melhor, se precisar", VerifyArgs, OSINT,
                 lambda s, a: web_search.verify(a.claim, a.query, period=a.period,

@@ -54,13 +54,41 @@ def test_news_uses_the_news_engines_and_falls_back_to_pages(searx, monkeypatch):
     searx.data["results"] = [row("https://jornal.com/a")]
     assert web_search.search("notícias de IA no Brasil")["kind"] == "notícias"
     assert web_search.search("IA no Brasil", news=True)["kind"] == "notícias"
-    assert [p.get("categories") for p in searx.sent] == ["news", "news"]
+    web_search.search("notícias da enchente de 2011")
+    web_search.search("notícias de IA", period="day")
+    assert [(p.get("categories"), p.get("time_range")) for p in searx.sent] == [
+        ("news", "month"), ("news", "month"), ("news", None), ("news", "day")]
     assert web_search.search("preço do gás")["kind"] == "páginas" and "categories" not in searx.sent[-1]
     monkeypatch.setattr(web_search, "_searxng", lambda params: {
         "results": [] if "categories" in params else [row("https://a.com/x")],
         "unresponsive_engines": [["reuters", "erro"]] if "categories" in params else []})
     r = web_search.search("notícias de IA")
     assert r["kind"] == "páginas" and "páginas comuns" in r["note"] and r["engines_failed"] == ["reuters"]
+
+
+def test_old_news_come_only_when_there_is_nothing_recent(searx, monkeypatch):
+    monkeypatch.setattr(web_search, "_searxng", lambda params: {
+        "results": [] if "time_range" in params else [row("https://a.com/x")]})
+    r = web_search.search("notícias da ponte")
+    assert r["kind"] == "notícias" and "period" not in r
+
+
+def test_news_pages_are_read_before_answering(searx, monkeypatch):
+    searx.data["results"] = [row("https://um.com/a", title="Câmara vota projeto de IA"), row("https://dois.org/b")]
+
+    def page(url):
+        if "dois" in url:
+            raise osint.OsintError("O site não respondeu (Timeout).")
+        return SimpleNamespace(url=url, status_code=200), b"", "T", "A Câmara aprovou a urgência do projeto de IA."
+    monkeypatch.setattr(osint, "read_page", page)
+    first, second = web_search.search_and_read("notícias de IA")["results"]
+    assert "aprovou a urgência" in first["passages"][0] and "passages" not in second
+    long = "Projeto de IA na Câmara. " * 200
+    monkeypatch.setattr(osint, "read_page", lambda url: (SimpleNamespace(url=url, status_code=200), b"", "T", long))
+    searx.data["results"] = [row(f"https://s{i}.com/a", title="Projeto de IA na Câmara", content="x" * 300) for i in range(9)]
+    out = web_search.search_and_read("notícias de IA")
+    assert list(out)[-1] == "results" and len(json.dumps(out, ensure_ascii=False)) < session_agent.MAX_RESULT_CHARS
+    assert "passages" not in web_search.search_and_read("projeto de IA")["results"][0]
 
 
 def web_turn(monkeypatch, question, call, answer):
@@ -73,6 +101,7 @@ def web_turn(monkeypatch, question, call, answer):
 
 def test_answer_without_addresses_gets_the_ones_the_search_found(searx, monkeypatch):
     searx.data["results"] = [row("https://jornal.com/a"), row("https://outro.org/b")]
+    monkeypatch.setattr(osint, "read_page", lambda url: (SimpleNamespace(url=url, status_code=200), b"", "", ""))
     call = {"tool": "osint.search", "args": {"query": "IA no Brasil"}}
     answer = web_turn(monkeypatch, "quais as notícias de IA?", call, "Segundo o Jornal, saiu uma lei.")
     assert answer.endswith("Páginas encontradas na busca:\n- https://jornal.com/a\n- https://outro.org/b")

@@ -24,7 +24,9 @@ from . import command_policy, osint
 MAX_BODY = 2_000_000
 READ_DEADLINE = 45                   # segundos para ler todas as páginas de uma conferência
 MAX_SOURCES = 5
+NEWS_READ = 4
 PASSAGE_CHARS = 420
+_YEAR = re.compile(r"\b(19|20)\d{2}\b")
 _NEWS = re.compile(r"\b(noticias|manchetes|news|headlines)\b")
 PERIODS = ("day", "month", "year")
 _IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
@@ -106,8 +108,8 @@ def wants_news(text: str) -> bool:
 def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8, news: bool = False) -> dict:
     """Páginas encontradas para a consulta: título, endereço, resumo do buscador e data, quando houver.
 
-    Com `news`, ou quando a consulta pede notícias, usa os buscadores de notícias; se eles não trouxerem nada,
-    repete na busca comum e avisa.
+    Com `news`, ou quando a consulta pede notícias, usa os buscadores de notícias, no último mês se não houver
+    período nem ano na consulta. Se não vier nada, tenta sem o limite de data e depois a busca comum, com aviso.
     """
     q = _clean_query(query)
     params = {"q": q, "language": lang if re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?|all", lang or "") else "pt-BR"}
@@ -115,13 +117,18 @@ def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8, ne
         if period not in PERIODS:
             raise osint.OsintError("Período inválido (day, month ou year).")
         params["time_range"] = period
-    news = news or wants_news(q)
-    data = _searxng({**params, "categories": "news"} if news else params)
-    news_failed = []
-    no_news = news and not data.get("results")
-    if no_news:
-        news, news_failed = False, list(data.get("unresponsive_engines") or [])
-        data = _searxng(params)
+    attempts = [params]
+    if news or wants_news(q):
+        attempts.insert(0, {**params, "categories": "news"})
+        if not period and not _YEAR.search(q):        # sem data pedida, notícia é a do último mês
+            attempts.insert(0, {**attempts[0], "time_range": "month"})
+    news_failed: list = []
+    for sent in attempts:
+        data = _searxng(sent)
+        if data.get("results") or sent is params:
+            break
+        news_failed += data.get("unresponsive_engines") or []
+    kind = "notícias" if "categories" in sent else "páginas"
     results, seen = [], set()
     for row in data.get("results") or []:
         url = str(row.get("url") or "")
@@ -135,11 +142,13 @@ def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8, ne
         results.append(item)
         if len(results) >= max(1, min(limit, 15)):
             break
-    failed = [str(e[0]) for e in news_failed + list(data.get("unresponsive_engines") or []) if e]
-    out = {"query": q, "kind": "notícias" if news else "páginas", "results": results, "engines_failed": failed[:8],
+    failed = list(dict.fromkeys(str(e[0]) for e in news_failed + list(data.get("unresponsive_engines") or []) if e))
+    out = {"query": q, "kind": kind, "results": results, "engines_failed": failed[:8],
            "note": "resumos do buscador servem para escolher páginas; confirme lendo a fonte",
            **osint._evidence("SearXNG do lab", "")}
-    if no_news:
+    if sent.get("time_range"):
+        out["period"] = sent["time_range"]
+    if len(attempts) > 1 and kind == "páginas":
         out["note"] = "os buscadores de notícias não trouxeram nada; estas são páginas comuns. " + out["note"]
     if not results:
         out["note"] = ("os buscadores falharam; isso não quer dizer que o assunto não existe" if failed
@@ -182,11 +191,53 @@ def _read(item: dict, terms: list[str]) -> dict:
     r, _, title, text = osint.read_page(item["url"])
     if r.status_code >= 400:
         raise osint.OsintError(f"a página respondeu {r.status_code}")
-    found = [command_policy.redact(p, PASSAGE_CHARS) for p in passages(text, terms)]
+    found = [command_policy.redact(p, PASSAGE_CHARS) for p in passages(text, terms or keywords(item["title"]))]
     out = {"site": site_of(r.url), "title": (title or item["title"])[:160], "url": r.url[:500], "passages": found,
            "fetched_at": osint._now()}
     if item.get("published"):
         out["published"] = item["published"]
+    return out
+
+
+def _read_all(items: list[dict], terms: list[str]) -> tuple[list[tuple[dict, dict]], list[dict]]:
+    """Lê as páginas ao mesmo tempo, com prazo: [(resultado da busca, página lida)] e as que falharam."""
+    done, failed = [], []
+    if not items:
+        return done, failed
+    pool = ThreadPoolExecutor(max_workers=len(items))
+    try:
+        jobs = [(item, pool.submit(_read, item, terms)) for item in items]
+        wait([job for _, job in jobs], timeout=READ_DEADLINE)
+        for item, job in jobs:
+            if not job.done():
+                failed.append({"url": item["url"], "why": "demorou demais"})
+                continue
+            try:
+                done.append((item, job.result()))
+            except osint.OsintError as exc:
+                failed.append({"url": item["url"], "why": str(exc)[:120]})
+            except Exception as exc:  # noqa: BLE001 — uma página ruim não derruba as outras
+                failed.append({"url": item["url"], "why": type(exc).__name__})
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return done, failed
+
+
+def search_and_read(query: str, period: str = "", news: bool = False, progress=None) -> dict:
+    """`search` para o agente: em notícias, também lê as primeiras páginas, porque só a manchete engana."""
+    out = search(query, period, news=news)
+    if out["kind"] != "notícias" or not out["results"]:
+        return out
+    out["results"] = out["results"][:5]
+    if progress:
+        progress("lendo as primeiras notícias…")
+    for item, page in _read_all(out["results"][:NEWS_READ], [])[0]:     # sem termos: usa os do título de cada notícia
+        if page["passages"]:
+            item["passages"] = page["passages"]
+            del item["snippet"]               # o resultado inteiro precisa caber no limite do modelo
+    out["note"] = ("'passages' é o texto lido na página: baseie-se nele. Nas notícias sem 'passages', só o resumo do "
+                   "buscador foi visto: diga isso e não afirme mais do que ele diz. Cite endereço e data")
+    out["results"] = out.pop("results")          # por último: se algo for cortado, não é o aviso
     return out
 
 
@@ -207,24 +258,8 @@ def verify(claim: str, query: str = "", sources: int = 4, period: str = "", prog
             candidates.append(item)
     candidates = candidates[:wanted + 2]          # duas de reserva para páginas que não abrem
     say(f"lendo {len(candidates)} páginas…")
-    pages, failed = [], []
-    if candidates:
-        pool = ThreadPoolExecutor(max_workers=len(candidates))
-        try:
-            jobs = [(item, pool.submit(_read, item, terms)) for item in candidates]
-            wait([job for _, job in jobs], timeout=READ_DEADLINE)
-            for item, job in jobs:
-                if not job.done():
-                    failed.append({"url": item["url"], "why": "demorou demais"})
-                    continue
-                try:
-                    pages.append(job.result())
-                except osint.OsintError as exc:
-                    failed.append({"url": item["url"], "why": str(exc)[:120]})
-                except Exception as exc:  # noqa: BLE001 — uma página ruim não derruba a conferência
-                    failed.append({"url": item["url"], "why": type(exc).__name__})
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+    done, failed = _read_all(candidates, terms)
+    pages = [page for _, page in done]
     relevant, sites = [], set()
     for page in pages:                            # dois endereços podem redirecionar para o mesmo site
         if page["passages"] and page["site"] not in sites:
