@@ -74,14 +74,18 @@ def test_old_news_come_only_when_there_is_nothing_recent(searx, monkeypatch):
 
 
 def test_news_pages_are_read_before_answering(searx, monkeypatch):
-    searx.data["results"] = [row("https://um.com/a", title="Câmara vota projeto de IA"), row("https://dois.org/b")]
+    searx.data["results"] = [row("https://um.com/a", title="Câmara vota projeto de IA"),
+                             row("https://tres.net/c", title="Jogador ia ao Brasil"),
+                             row("https://dois.org/2026/12/16/b", title="Inteligência artificial no Brasil")]
 
     def page(url):
         if "dois" in url:
             raise osint.OsintError("O site não respondeu (Timeout).")
-        return SimpleNamespace(url=url, status_code=200), b"", "T", "A Câmara aprovou a urgência do projeto de IA."
+        return SimpleNamespace(url=url, status_code=200), b'<meta property="article:published_time" content="2026-12-17T10:00">', "T", "A Câmara aprovou a urgência do projeto de IA."
     monkeypatch.setattr(osint, "read_page", page)
     first, second = web_search.search_and_read("notícias de IA")["results"]
+    assert first["published"] == "2026-12-17" and "inteligência artificial" in searx.sent[0]["q"]
+    assert web_search._published(b"", second["url"]) == "2026-12-16"
     assert "aprovou a urgência" in first["passages"][0] and "passages" not in second
     long = "Projeto de IA na Câmara. " * 200
     monkeypatch.setattr(osint, "read_page", lambda url: (SimpleNamespace(url=url, status_code=200), b"", "T", long))
@@ -89,6 +93,21 @@ def test_news_pages_are_read_before_answering(searx, monkeypatch):
     out = web_search.search_and_read("notícias de IA")
     assert list(out)[-1] == "results" and len(json.dumps(out, ensure_ascii=False)) < session_agent.MAX_RESULT_CHARS
     assert "passages" not in web_search.search_and_read("projeto de IA")["results"][0]
+
+
+def test_news_off_topic_are_kept_only_with_a_warning(searx, monkeypatch):
+    searx.data["results"] = [row("https://um.com/a", title="Futebol")]
+    monkeypatch.setattr(osint, "read_page", lambda url: (SimpleNamespace(url=url, status_code=200), b"", "", ""))
+    assert web_search.search_and_read("notícias de IA")["note"].startswith("nenhuma notícia parece tratar")
+
+
+def test_questions_about_public_affairs_offer_the_web_search(monkeypatch):
+    monkeypatch.setenv("SEARXNG_URL", "http://10.20.0.109:8080")
+    agent = session_agent.Session(confirm=lambda request: True)
+    monkeypatch.setattr(agent, "_decide", lambda working: ({"answer": "ok"}, "teste", {}))
+    for question, offered in (("o que a Câmara decidiu sobre o projeto de lei de IA?", True), ("como está o nas?", False)):
+        agent.ask(question)
+        assert ("osint.search" in [t.name for t in agent.visible_tools()]) is offered
 
 
 def web_turn(monkeypatch, question, call, answer):

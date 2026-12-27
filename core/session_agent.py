@@ -387,6 +387,11 @@ TOPIC_TOOLS = [
       "verifi", "confira", "fonte", "pesquis", "internet", "na web", "notícia", "noticia",
       "foto", "imagem", "metadad", "exif", "site", "página", "pagina", "wayback", "shodan", "registr", ".com", ".br",
       ".net", ".org", "http", "wikip", "é verdade", "e verdade", "fato"), ("osint.",)),
+    # fatos públicos que mudam: sem isto o modelo só procurava na memória
+    (("câmara dos", "camara dos", "a câmara", "a camara", "senado", "deputad", "senador", "congresso", "governo",
+      "ministr", "ministér", "minister", "presidente", "prefeit", "projeto de lei", " stf", "eleiç", "eleic", "cotaç",
+      "cotac", "previsão do tempo", "previsao do tempo", "manchete", "aconteceu", "lançou", "lancou", "lançamento",
+      "lancamento"), ("osint.search", "osint.verify")),
     (("pessoa", "perfil", "perfis", "usuário", "usuario", "instagram", "@", "cnpj", "sócio", "socio", "empresa",
       "sanç", "sanc", "foto", "rosto", "caso", "golpe", "quem é", "quem e "), ("people.",)),
     (("espere", "esperar", "aguard", "vigi", "acord", "alerta", "avise", "quando chegar", "fique de olho",

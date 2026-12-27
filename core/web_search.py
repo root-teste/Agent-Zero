@@ -26,6 +26,12 @@ READ_DEADLINE = 45                   # segundos para ler todas as páginas de um
 MAX_SOURCES = 5
 NEWS_READ = 4
 PASSAGE_CHARS = 420
+_ACRONYM_IA = re.compile(r"\bIA\b")           # só em maiúsculas: "ia" também é verbo
+_NEWS_FILLER = {"noticia", "noticias", "manchete", "manchetes", "news", "headlines", "recente", "recentes", "ultima",
+                "ultimas", "ultimo", "ultimos", "hoje", "semana", "novidades", "atual", "atuais"}
+_DATE_IN_PAGE = re.compile(r"(?:article:published_time[\"'][^>]{0,80}?content=|\"datePublished\"\s*:\s*)[\"']"
+                           r"(\d{4}-\d{2}-\d{2})")
+_DATE_IN_URL = re.compile(r"/(20\d{2})/(\d{2})/(\d{2})/")
 _YEAR = re.compile(r"\b(19|20)\d{2}\b")
 _NEWS = re.compile(r"\b(noticias|manchetes|news|headlines)\b")
 PERIODS = ("day", "month", "year")
@@ -119,7 +125,8 @@ def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8, ne
         params["time_range"] = period
     attempts = [params]
     if news or wants_news(q):
-        attempts.insert(0, {**params, "categories": "news"})
+        # os buscadores de notícias leem "IA" como sigla qualquer
+        attempts.insert(0, {**params, "q": _ACRONYM_IA.sub("inteligência artificial", q), "categories": "news"})
         if not period and not _YEAR.search(q):        # sem data pedida, notícia é a do último mês
             attempts.insert(0, {**attempts[0], "time_range": "month"})
     news_failed: list = []
@@ -161,6 +168,7 @@ def _fold(text: str) -> str:
 
 
 def keywords(text: str) -> list[str]:
+    text = _ACRONYM_IA.sub("inteligência artificial", text)
     words = re.findall(r"\w+", _fold(text))
     return list(dict.fromkeys(w for w in words if w not in _STOPWORDS and (len(w) > 2 or w.isdigit())))
 
@@ -187,15 +195,32 @@ def passages(text: str, terms: list[str], limit: int = 2) -> list[str]:
     return [chunk for _, _, chunk in sorted(best, key=lambda item: item[1])]
 
 
+def _published(body: bytes, url: str) -> str:
+    """Data de publicação declarada pela página ou, na falta dela, a que está no endereço."""
+    found = _DATE_IN_PAGE.search(body.decode("utf-8", errors="replace"))
+    if found:
+        return found.group(1)
+    found = _DATE_IN_URL.search(url)
+    return "-".join(found.groups()) if found else ""
+
+
+def _about(items: list[dict], query: str) -> list[dict]:
+    """Só os resultados cujo título ou resumo trata da consulta; os buscadores de notícias misturam assuntos."""
+    terms = [t for t in keywords(query) if t not in _NEWS_FILLER]
+    needed = min(2, len(terms))
+    return [i for i in items if sum(t in keywords(f"{i['title']} {i['snippet']}") for t in terms) >= needed]
+
+
 def _read(item: dict, terms: list[str]) -> dict:
-    r, _, title, text = osint.read_page(item["url"])
+    r, body, title, text = osint.read_page(item["url"])
     if r.status_code >= 400:
         raise osint.OsintError(f"a página respondeu {r.status_code}")
     found = [command_policy.redact(p, PASSAGE_CHARS) for p in passages(text, terms or keywords(item["title"]))]
     out = {"site": site_of(r.url), "title": (title or item["title"])[:160], "url": r.url[:500], "passages": found,
            "fetched_at": osint._now()}
-    if item.get("published"):
-        out["published"] = item["published"]
+    published = item.get("published") or _published(body, r.url)
+    if published:
+        out["published"] = published
     return out
 
 
@@ -225,18 +250,25 @@ def _read_all(items: list[dict], terms: list[str]) -> tuple[list[tuple[dict, dic
 
 def search_and_read(query: str, period: str = "", news: bool = False, progress=None) -> dict:
     """`search` para o agente: em notícias, também lê as primeiras páginas, porque só a manchete engana."""
-    out = search(query, period, news=news)
+    out = search(query, period, limit=15, news=news)
     if out["kind"] != "notícias" or not out["results"]:
+        out["results"] = out["results"][:8]
         return out
-    out["results"] = out["results"][:5]
+    about = _about(out["results"], query)
+    out["results"] = (about or out["results"])[:5]
     if progress:
         progress("lendo as primeiras notícias…")
     for item, page in _read_all(out["results"][:NEWS_READ], [])[0]:     # sem termos: usa os do título de cada notícia
+        if page.get("published"):
+            item["published"] = page["published"]
         if page["passages"]:
             item["passages"] = page["passages"]
             del item["snippet"]               # o resultado inteiro precisa caber no limite do modelo
     out["note"] = ("'passages' é o texto lido na página: baseie-se nele. Nas notícias sem 'passages', só o resumo do "
-                   "buscador foi visto: diga isso e não afirme mais do que ele diz. Cite endereço e data")
+                   "buscador foi visto: diga isso e não afirme mais do que ele diz. Cite endereço e data; sem 'published', "
+                   "diga que a data não foi informada")
+    if not about:
+        out["note"] = "nenhuma notícia parece tratar do assunto: confira antes de usar. " + out["note"]
     out["results"] = out.pop("results")          # por último: se algo for cortado, não é o aviso
     return out
 
