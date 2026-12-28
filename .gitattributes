@@ -1,0 +1,4 @@
+# Quebras de linha: LF no repositório; cada sistema usa a sua ao editar.
+* text=auto
+*.sh text eol=lf
+*.patch -text
