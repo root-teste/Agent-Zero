@@ -60,7 +60,7 @@ render() {
     case "$1" in
         api) unit api "Agente Zero - API local (127.0.0.1:8000)" \
                 "\"$python\" -m uvicorn core.main:app --host 127.0.0.1 --port 8000 --no-access-log" \
-                "\"$python\" -c \"from core.config import settings; settings.validate(); from core import maintenance_restore; maintenance_restore.apply_pending()\"" \
+                "\"$python\" -c \"from core.config import settings; settings.validate(); from core.ops import maintenance_restore; maintenance_restore.apply_pending()\"" \
                 "ollama.service" ;;
         sentinela) unit sentinela "Agente Zero - Sentinela" "\"$python\" -m core.sentinel" ;;
         nodehub) unit nodehub "Agente Zero - Node Hub (LAN 8078)" "\"$python\" -m core.node_hub" ;;
