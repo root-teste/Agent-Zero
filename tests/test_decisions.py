@@ -111,6 +111,22 @@ def test_declared_decisions_and_their_dates(line, when):
     assert [d for d, _ in _found(line)] == [when]
 
 
+@pytest.mark.parametrize("body", [
+    "## Montagem de exemplo usada (decidida pelo operador, 12/12/2026)",
+    "## Decisões abertas (Painel) — 12/12/2026\n- Fornecedor de e-mail do projeto de exemplo.",
+    "- Itens 4, 6 e 7 da proposta de exemplo: decisão em 12/12/2026 às 14h.",
+    "- Operador de exemplo: 12/12/2026, ação decidida e respetiva data:",
+    "## Decisões — 12/12/2026\n- Prioridades de exemplo depois da formatação:\n  1. automações do projeto de exemplo;",
+])
+def test_titles_blank_fields_and_agendas_are_not_decisions(body):
+    assert _found(body) == []
+
+
+def test_conflict_and_backup_copies_are_skipped():
+    line = "- 12/12/2026 — Decisão: trocar o disco de exemplo pelo novo."
+    assert _found(line) and not _found(line, "00-Inbox/Conflitos/n.md") and not _found(line, "90-Config/Backups/n.md")
+
+
 def test_section_of_decisions_uses_the_heading_date():
     body = ("## Decisões — 05/11/2026\n- O blog de exemplo fica em português e inglês.\n"
             "- [ ] Confirmar o domínio de exemplo com o fornecedor.\n"
@@ -156,7 +172,8 @@ def test_old_note_studied_after_the_new_one_is_born_replaced(db, judged):
 
 
 def test_model_item_describing_the_old_plan_is_also_marked(db, vault, judged, monkeypatch):
-    _extracts(monkeypatch, {"text": "Resolver setores pendentes com zeros no disco Fulano, via dd, demora duas horas."})
+    _extracts(monkeypatch, {"text": "Em 10/12/2026: correr dd com zeros no disco Fulano durante a madrugada, duas horas seguidas.",
+                               "status": "planned"})
     out = file_tools.learn(db, str(vault))
     assert out["files_read"][0]["superseded"] == 2
 
@@ -182,12 +199,39 @@ def test_demoted_folders_do_not_create_decisions(db, vault, judged, monkeypatch)
     assert "decisions" not in file_tools.learn(db, str(vault))["files_read"][0]
 
 
-@pytest.mark.parametrize("answer,expected", [
-    ('{"antiga":"a","nova":"b","relacao":"trocou"}', True), ('{"relacao":"convivem"}', False),
-    ('{"relacao":"outro_assunto"}', False), ('["trocou"]', False), ("não sei", False)])
-def test_judge_only_accepts_an_explicit_answer(monkeypatch, answer, expected):
-    monkeypatch.setattr(local_model, "chat", lambda *a, **k: (answer, "m"))
-    assert decisions.judge("antiga", "nova") is expected
+GOOD = {"trecho_antiga": "pintar de azul", "trecho_nova": "fica sem pintura", "relacao": "trocou"}
+
+
+@pytest.mark.parametrize("first,second,expected", [
+    (GOOD, {"ainda_quer": "nao"}, True),
+    (GOOD, {"ainda_quer": "sim"}, False),                                    # as duas perguntas têm de concordar
+    ({**GOOD, "relacao": "confirma"}, {"ainda_quer": "nao"}, False),
+    ({**GOOD, "trecho_nova": "o portão foi vendido"}, {"ainda_quer": "nao"}, False),      # trecho inventado
+    ({**GOOD, "trecho_antiga": ""}, {"ainda_quer": "nao"}, False),
+    (["trocou"], {"ainda_quer": "nao"}, False), (GOOD, "não sei", False)])
+def test_judge_needs_real_quotes_and_two_matching_answers(monkeypatch, first, second, expected):
+    answers = iter([json.dumps(first), json.dumps(second)])
+    monkeypatch.setattr(local_model, "chat", lambda *a, **k: (next(answers), "m"))
+    assert decisions.judge("Pintar de azul o portão.", "O portão fica sem pintura.") is expected
+
+
+def _decide(db, rel, line):
+    return decisions.learn(db, rel, decisions.find(rel, line, TODAY), {"file": rel})
+
+
+def test_status_report_never_replaces_a_decision(db, monkeypatch):
+    monkeypatch.setattr(decisions, "judge", lambda old, new: True)
+    _decide(db, "a.md", "- 10/12/2026 — Decisão: deixar o disco Fulano quieto até chegar o disco novo.")
+    out = _decide(db, "b.md", "- **Atualização 26/12/2026:** disco Fulano com fotos ignoradas por decisão; disco novo urgente.")
+    assert out["saved"] == 1 and out["superseded"] == []
+
+
+def test_facts_and_undated_items_are_never_marked(db, monkeypatch):
+    monkeypatch.setattr(decisions, "judge", lambda old, new: True)
+    knowledge.remember(db, "O disco Fulano tem setores pendentes e continua quieto.", source={"file": "a.md"})
+    knowledge.remember(db, "Em 2026-12-01: o disco Fulano tem setores pendentes.", source={"file": "a.md"})
+    assert _decide(db, "a.md", "- 10/12/2026 — Decisão: deixar o disco Fulano quieto com os setores pendentes.")[
+        "superseded"] == []
 
 
 # --- busca -----------------------------------------------------------------
