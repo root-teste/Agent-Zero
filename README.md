@@ -179,6 +179,7 @@ Agent-Zero/
 - [Linux: instalação, systemd, cofre e endereços](docs/LINUX.md)
 - [Modelos locais](docs/MODELOS-LOCAIS.md)
 - [Busca por significado na memória](docs/BUSCA-POR-SIGNIFICADO.md)
+- [Decisões substituídas na memória](docs/DECISOES-SUBSTITUIDAS.md)
 - [Escopo, memória e ações](docs/SEGURANCA-ESCOPO-E-ACOES.md)
 - [OSINT, sentinela e diagnóstico](docs/OSINT-E-SENTINELA.md)
 - [Pesquisa na web](docs/PESQUISA-NA-WEB.md)

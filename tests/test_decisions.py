@@ -88,6 +88,7 @@ def test_reads_every_dated_decision_even_past_the_study_limit():
     "- [ ] Aguardar decisão sobre a troca do disco de exemplo (12/12/2026).",
     "- 12/12/2026: troca do disco de exemplo sem decisão: falta o orçamento.",
     "- 12/12/2026: decisão pendente: trocar ou manter o disco de exemplo.",
+    "- 12/12/2026: Decisão: o operador decide se paga o plano de exemplo.",
     "- Decidir até 12/12/2026 se o disco de exemplo é trocado.",
     "- 12/12/2026: isto exige decisão separada: hospedagem e acesso de exemplo.",
     "- Decisão: trocar o disco de exemplo, mas a nota não diz quando foi.",
@@ -101,6 +102,9 @@ def test_open_or_undated_decisions_are_left_out(line):
     ("- **Laboratório de exemplo (decidido em 17/11/2026).** Montar no servidor novo.", "2026-11-17"),
     ("- **Mudança de plano (operador, 22/12 à tarde):** o disco novo vai para o outro PC.", "2026-12-22"),
     ("- Autor dos artigos (decisão do operador, 2026-12-26): assina a Fulana de Tal.", "2026-12-26"),
+    ("- 14/12: feito. **Decisão:** as fotos de exemplo de 01–18/08/2026 ficam ignoradas.", "2026-12-14"),
+    ("- **28/12 — Verificação:**\n  - A cópia `exemplo-2026-12-22` continua no disco, por decisão.", "2026-12-28"),
+    ("| 21/12/2026 | Decisão: o produto de exemplo começa só com dois clientes. |", "2026-12-21"),
     ("- Os anexos de exemplo ficam fora do backup por decisão do operador (08/11/2026).", "2026-11-08"),
 ])
 def test_declared_decisions_and_their_dates(line, when):
@@ -179,8 +183,8 @@ def test_demoted_folders_do_not_create_decisions(db, vault, judged, monkeypatch)
 
 
 @pytest.mark.parametrize("answer,expected", [
-    ('{"motivo":"x","relacao":"substitui"}', True), ('{"relacao":"complementa"}', False),
-    ('["substitui"]', False), ("não sei", False)])
+    ('{"antiga":"a","nova":"b","relacao":"trocou"}', True), ('{"relacao":"convivem"}', False),
+    ('{"relacao":"outro_assunto"}', False), ('["trocou"]', False), ("não sei", False)])
 def test_judge_only_accepts_an_explicit_answer(monkeypatch, answer, expected):
     monkeypatch.setattr(local_model, "chat", lambda *a, **k: (answer, "m"))
     assert decisions.judge("antiga", "nova") is expected
