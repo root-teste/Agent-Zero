@@ -1,4 +1,4 @@
-"""Decisões substituídas: ler todas da nota, marcar a antiga, responder com a que vale. Notas fictícias."""
+"""Decisões: ler todas da nota, sugerir as trocas, marcar só o escolhido, responder com a que vale. Notas fictícias."""
 import json
 import os
 from datetime import date
@@ -122,9 +122,14 @@ def test_titles_blank_fields_and_agendas_are_not_decisions(body):
     assert _found(body) == []
 
 
+def test_line_that_ends_introducing_a_command_keeps_the_decision():
+    line = "**Decisão (12/12/2026):** fazer uma escrita de zeros no disco Fulano. Comando (como root, em `tmux`):"
+    assert _found(line)[0][1].endswith("no disco Fulano.")
+
+
 def test_conflict_and_backup_copies_are_skipped():
     line = "- 12/12/2026 — Decisão: trocar o disco de exemplo pelo novo."
-    assert _found(line) and not _found(line, "00-Inbox/Conflitos/n.md") and not _found(line, "90-Config/Backups/n.md")
+    assert _found(line) and not _found(line, "00-Inbox/HiDock-Conflicts/n.md") and not _found(line, "90-Config/Backups/n.md")
 
 
 def test_section_of_decisions_uses_the_heading_date():
@@ -145,37 +150,42 @@ def test_fractions_and_code_are_not_decisions():
 
 
 # --- estudo ----------------------------------------------------------------
-def test_study_keeps_the_newest_decision_and_marks_the_old_one(db, vault, judged, monkeypatch):
+def test_study_keeps_every_decision_and_answers_with_the_newest_first(db, vault, judged, monkeypatch):
     _extracts(monkeypatch)                      # o modelo deixou passar todas as decisões
     out = file_tools.learn(db, str(vault))
-    assert out["files_read"][0]["decisions"] == 3 and out["files_read"][0]["superseded"] == 1
-    items = knowledge.recall(db, "o que faço com o disco Fulano, escrita de zeros?")["items"]
-    assert "quieto" in items[0]["text"] and items[0]["text"].startswith("Decisão de 2026-12-12")
-    old = [i for i in items if "fazer uma escrita de zeros" in i["text"]]
-    assert all(i["text"].startswith("[JÁ NÃO VALE, substituída pela decisão de 2026-12-12]") for i in old)
-    assert db.query(models.KnowledgeItem).count() == 3      # nada é apagado
+    assert out["files_read"][0]["decisions"] == 3 and out["items_saved"] == 3
+    texts = [i["text"] for i in knowledge.recall(db, "disco Fulano, escrita de zeros?")["items"]]
+    assert texts[0].startswith("Decisão de 2026-12-12") and "quieto" in texts[0]
+    assert any("fazer uma escrita de zeros" in t for t in texts)
 
 
-def test_only_older_decisions_are_offered_as_replaced(db, vault, judged, monkeypatch):
+def test_study_never_marks_by_itself(db, vault, judged, monkeypatch):
     _extracts(monkeypatch)
     file_tools.learn(db, str(vault))
+    assert judged == [] and decisions.listing(db) == []
+
+
+def test_recent_decision_far_from_the_question_does_not_jump_ahead(db):
+    for n, body in enumerate(("O backup Fulano do servidor corre às 3h.", "O painel corre noutro servidor."), 1):
+        knowledge.remember(db, body, source={"file": "n.md", "decision": f"2026-12-0{n}"})
+    assert knowledge.recall(db, "backup Fulano servidor", k=1)["items"][0]["text"].startswith("O backup")
+
+
+# --- sugestões ---------------------------------------------------------------
+def _decide(db, rel, line):
+    fresh = decisions.store(db, decisions.find(rel, line, TODAY), {"file": rel})
+    return decisions.reconcile(db, fresh)
+
+
+def test_only_older_decisions_are_offered_as_replaced(db, judged):
+    decisions.reconcile(db, decisions.store(db, decisions.find("a.md", NOTE, TODAY), {"file": "a.md"}))
     assert judged and all("2026-12-10" in old and "2026-12-12" in new for old, new in judged)
 
 
 def test_old_note_studied_after_the_new_one_is_born_replaced(db, judged):
-    def study(rel, line):
-        return decisions.learn(db, rel, decisions.find(rel, line, TODAY), {"file": rel})
-    study("b.md", "- 12/12/2026 — Decisão: deixar o disco Fulano quieto, sem escrita de zeros nem testes.")
-    out = study("a.md", "- 10/12/2026 — Decisão: fazer uma escrita de zeros no disco Fulano ainda hoje.")
-    assert len(out["superseded"]) == 1 and "10" in out["superseded"][0]["old_text"]
-    assert "quieto" in knowledge.recall(db, "disco Fulano")["items"][0]["text"]
-
-
-def test_model_item_describing_the_old_plan_is_also_marked(db, vault, judged, monkeypatch):
-    _extracts(monkeypatch, {"text": "Em 10/12/2026: correr dd com zeros no disco Fulano durante a madrugada, duas horas seguidas.",
-                               "status": "planned"})
-    out = file_tools.learn(db, str(vault))
-    assert out["files_read"][0]["superseded"] == 2
+    _decide(db, "b.md", "- 12/12/2026 — Decisão: deixar o disco Fulano quieto, sem escrita de zeros nem testes.")
+    out = _decide(db, "a.md", "- 10/12/2026 — Decisão: fazer uma escrita de zeros no disco Fulano ainda hoje.")
+    assert len(out["superseded"]) == 1 and "ainda hoje" in out["superseded"][0]["old_text"]
 
 
 def test_model_paraphrase_of_a_decision_is_not_stored_twice(db, vault, judged, monkeypatch):
@@ -184,13 +194,12 @@ def test_model_paraphrase_of_a_decision_is_not_stored_twice(db, vault, judged, m
     assert db.query(models.KnowledgeItem).count() == 3
 
 
-def test_without_model_decisions_are_stored_but_nothing_is_marked(db, vault, monkeypatch):
+def test_without_model_the_review_says_what_was_not_compared(db, monkeypatch):
     def down(*_):
         raise local_model.ModelUnavailable("fora")
     monkeypatch.setattr(decisions, "judge", down)
-    _extracts(monkeypatch)
-    entry = file_tools.learn(db, str(vault))["files_read"][0]
-    assert entry["decisions"] == 3 and entry["superseded"] == 0 and entry["decisions_unchecked"] >= 1
+    out = decisions.reconcile(db, decisions.store(db, decisions.find("a.md", NOTE, TODAY), {"file": "a.md"}))
+    assert out["superseded"] == [] and out["unchecked"] >= 1
 
 
 def test_demoted_folders_do_not_create_decisions(db, vault, judged, monkeypatch):
@@ -215,15 +224,11 @@ def test_judge_needs_real_quotes_and_two_matching_answers(monkeypatch, first, se
     assert decisions.judge("Pintar de azul o portão.", "O portão fica sem pintura.") is expected
 
 
-def _decide(db, rel, line):
-    return decisions.learn(db, rel, decisions.find(rel, line, TODAY), {"file": rel})
-
-
 def test_status_report_never_replaces_a_decision(db, monkeypatch):
     monkeypatch.setattr(decisions, "judge", lambda old, new: True)
     _decide(db, "a.md", "- 10/12/2026 — Decisão: deixar o disco Fulano quieto até chegar o disco novo.")
-    out = _decide(db, "b.md", "- **Atualização 26/12/2026:** disco Fulano com fotos ignoradas por decisão; disco novo urgente.")
-    assert out["saved"] == 1 and out["superseded"] == []
+    line = "- **Atualização 26/12/2026:** disco Fulano com fotos ignoradas por decisão; disco novo urgente."
+    assert _found(line) and _decide(db, "b.md", line)["superseded"] == []
 
 
 def test_facts_and_undated_items_are_never_marked(db, monkeypatch):
@@ -264,6 +269,17 @@ def test_old_decision_is_valid_again_if_the_new_one_is_forgotten_or_unmarked(db)
     assert [i["text"] for i in knowledge.recall(db, "backup Fulano")["items"]] == ["O backup Fulano corre às 3h."]
 
 
+def test_marking_by_hand_refuses_circles_and_unknown_ids(db):
+    a = knowledge.remember(db, "Escrever zeros no disco Fulano.")["id"]
+    b = knowledge.remember(db, "Deixar o disco Fulano quieto.")["id"]
+    assert decisions.main(["marcar", str(a), str(b)]) == 0
+    assert decisions.main(["marcar", str(b), str(a)]) == 1
+    assert decisions.main(["marcar", str(a), "9999"]) == 1 and not decisions.replace(db, a, a)
+    db.expire_all()
+    items = knowledge.recall(db, "zeros no disco Fulano")["items"]
+    assert items[0]["id"] == b and items[1]["text"].startswith("[JÁ NÃO VALE")
+
+
 # --- plano não é fato --------------------------------------------------------
 def test_step_of_a_plan_is_not_stored_as_done(db, vault, judged, monkeypatch):
     _extracts(monkeypatch, {"text": "O disco Fulano foi desligado e guardado na gaveta, etiquetado."},
@@ -298,9 +314,12 @@ def test_review_shows_first_and_changes_nothing_until_applied(db, vault, judged,
     assert "DEIXA DE VALER (2026-12-12)" in capsys.readouterr().out
     assert db.query(models.KnowledgeItem).count() == 1
     assert os.name == "nt" or path.stat().st_mode & 0o077 == 0
-    assert decisions.main(["aplicar", str(path)]) == 0
+    assert decisions.main(["aplicar", str(path)]) == 0      # sem escolher pares, só acrescenta
     db.expire_all()
-    assert db.query(models.KnowledgeItem).count() == 4 and len(decisions.listing(db)) == 1
+    assert db.query(models.KnowledgeItem).count() == 4 and decisions.listing(db) == []
+    assert decisions.main(["aplicar", str(path), "1"]) == 0
+    db.expire_all()
+    assert len(decisions.listing(db)) == 1
     assert decisions.main(["aplicar", str(path)]) == 0      # repetir não duplica
     assert db.query(models.KnowledgeItem).count() == 4
     assert json.loads(path.read_text(encoding="utf-8"))["unchecked"] == 0

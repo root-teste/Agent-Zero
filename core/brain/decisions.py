@@ -3,18 +3,16 @@
 O modelo local resume a nota e pode deixar passar uma decisão, sobretudo nas notas longas. Por isso:
 
 1. `find()` lê a nota inteira por regras, sem modelo, e devolve as decisões declaradas com data
-   ("**24/12 — Decisão:** ...", "(decidido em 17/12/2026)", secções "Decisões").
-2. `reconcile()` compara cada decisão com as anteriores do mesmo assunto. O modelo local só responde
-   se a nova substitui a antiga; a ordem é sempre a das datas, nunca a opinião do modelo.
-3. O item antigo não é apagado: ganha uma marca em source_refs e `knowledge.recall` passa a trazer a
-   decisão que vale no lugar dele.
+   ("**24/12 — Decisão:** ...", "(decidido em 17/12/2026)", secções "Decisões"). O estudo guarda-as.
+2. `revisar` compara cada decisão com as anteriores e SUGERE quais foram trocadas. O modelo local erra
+   demasiado nesta comparação para marcar sozinho: só fica marcado o que o operador escolher.
+3. O item marcado não é apagado: `knowledge.recall` passa a trazer a decisão que vale no lugar dele.
 
-Sem modelo disponível, as decisões entram com data e nada é marcado.
-
-    python -m core.brain.decisions revisar [plano.json]   # notas já estudadas; mostra e não altera a memória
-    python -m core.brain.decisions aplicar plano.json     # grava o que o plano mostrou
-    python -m core.brain.decisions listar                 # decisões substituídas
-    python -m core.brain.decisions desmarcar ID [ID...]   # a decisão volta a valer
+    python -m core.brain.decisions revisar [plano.json]     # notas já estudadas; mostra e não altera a memória
+    python -m core.brain.decisions aplicar plano.json [N..] # acrescenta as decisões e marca só os pares N
+    python -m core.brain.decisions marcar ANTIGA NOVA       # ids: a decisão NOVA vale no lugar da ANTIGA
+    python -m core.brain.decisions listar                   # decisões substituídas
+    python -m core.brain.decisions desmarcar ID [ID...]     # a decisão volta a valer
 """
 from __future__ import annotations
 
@@ -54,9 +52,8 @@ _OPEN_RE = re.compile(r"(?:aguard\w*|falta\w*|sem|requer|exige|precis\w+|próxim
                       r"|não (?:foi |está |ficou )?decidi|decis\w+ (?:antiga|anterior)|decide se"
                       r"|decis\w+ (?:em aberto|abertas?|em \d)", re.I)
 # Relato de andamento que só menciona uma decisão: guarda-se, mas não troca outra.
-_REPORT_RE = re.compile(r"^\W*(?:\[?\W*)?(?:atualização|estado|verificação|resumo|ponto de situação)\b|\bpor decis(?:ão|ao)\b",
-                        re.I)
-_SKIP_PATH_RE = re.compile(r"conflit|backups?/", re.I)
+_REPORT_RE = re.compile(r"^\W*(?:\[?\W*)?(?:atualização|estado|verificação|resumo|ponto de situação)\b", re.I)
+_SKIP_PATH_RE = re.compile(r"confli[ct]|backups?/", re.I)
 _HEAD_DECISION_RE = re.compile(r"^(?:decis(?:ão|ao|ões|oes)|decidido|mudança de plano)\b", re.I)
 _CHANGE_RE = re.compile(r"mudança de|em vez d|já não|afinal|deixa de|substitui|cancelad|volta atrás", re.I)
 _DATE_RE = re.compile(r"(?<![\w/-])(20\d{2})-(\d{2})-(\d{2})\b|(?<![\d/])(\d{1,2})/(\d{2})(?:/(20\d{2}))?(?![\d/])")
@@ -238,7 +235,10 @@ def find(rel: str, body: str, today: Date | None = None) -> list[Decision]:
             continue
         # Título, campo por preencher ("Decisão:") e subitem de uma lista não dizem o que foi decidido.
         content = _plain(line)
-        if heading or content.endswith((":", "?")) or (not mark and indent) or len(content) < 25:
+        if content.endswith(":"):
+            # "Decisão (22/12): fazer X. Comando (como root):" — fica a decisão, sai o que só apresenta a lista.
+            content = content[: content.rfind(". ") + 1]
+        if heading or content.endswith("?") or (not mark and indent) or len(content) < 25:
             continue
         when = _when(line, mark, dates) or above or next((d[-1][2] for _, h in reversed(headings) if (d := _dates(h, created, today))), None) \
             or brain_study.note_date(rel, body)
@@ -404,11 +404,6 @@ def reconcile(db, fresh: list[_Entry], progress=None) -> dict:
     return {"superseded": marks, "unchecked": unchecked}
 
 
-def learn(db, rel: str, decisions: list[Decision], source: dict, tags=None, progress=None) -> dict:
-    fresh = store(db, decisions, source, tags)
-    return {"saved": len(fresh), **reconcile(db, fresh, progress)}
-
-
 # ---------------------------------------------------------------------------
 # Revisão das notas já estudadas
 # ---------------------------------------------------------------------------
@@ -457,12 +452,13 @@ def plan_review(progress=None) -> dict:
     return {"add": add, "superseded": outcome["superseded"], "unchecked": outcome["unchecked"]}
 
 
-def apply_review(db, plan: dict) -> dict:
+def apply_review(db, plan: dict, chosen: list[int] = ()) -> dict:
+    """Acrescenta as decisões do plano e marca só os pares escolhidos, pelo número com que foram mostrados."""
     added = marked = 0
     for entry in plan.get("add", []):
         added += knowledge.remember(db, entry["text"], "fact", entry["tags"], 4, source=entry["source"])["saved"]
     by_sha = {}
-    for mark in plan.get("superseded", []):
+    for mark in (m for n, m in enumerate(plan.get("superseded", []), 1) if n in chosen):
         for sha in (mark["old"], mark["new"]):
             by_sha[sha] = db.execute(select(models.KnowledgeItem).where(models.KnowledgeItem.sha == sha)).scalar()
         old, new = by_sha[mark["old"]], by_sha[mark["new"]]
@@ -485,6 +481,24 @@ def listing(db) -> list[dict]:
     return out
 
 
+def replace(db, old_id: int, new_id: int) -> bool:
+    """Marca a mão. Recusa a troca que faria uma decisão valer no lugar de si própria."""
+    old, new = db.get(models.KnowledgeItem, old_id), db.get(models.KnowledgeItem, new_id)
+    if old is None or new is None or old is new:
+        return False
+    seen, current = set(), new
+    while current is not None and current.id not in seen:
+        if current.id == old.id:
+            return False
+        seen.add(current.id)
+        by = knowledge.first_ref(current.source_refs).get("superseded", {}).get("by")
+        current = db.execute(select(models.KnowledgeItem).where(models.KnowledgeItem.sha == by)).scalar() if by else None
+    when = knowledge.first_ref(new.source_refs).get("decision") or new.created_at.date().isoformat()
+    _mark(db, _Entry(old.id, old.sha, "", "", None, None, True), _Entry(new.id, new.sha, "", "", when, None, True))
+    db.commit()
+    return True
+
+
 def unmark(db, item_id: int) -> bool:
     item = db.get(models.KnowledgeItem, item_id)
     if item is None or not knowledge.first_ref(item.source_refs).get("superseded"):
@@ -500,9 +514,9 @@ def main(argv: list[str]) -> int:
     if command == "revisar" and len(args) <= 1:
         started = datetime.now()
         plan = plan_review(progress=lambda message: print(f"  {message}", flush=True))
-        for mark in plan["superseded"]:
-            print(f"\nDEIXA DE VALER ({mark['on']}): {mark['old_text']}\n  AGORA VALE: {mark['new_text']}")
-        print(f"\n{len(plan['add'])} decisões a acrescentar, {len(plan['superseded'])} a marcar como substituídas "
+        for number, mark in enumerate(plan["superseded"], 1):
+            print(f"\n[{number}] SUGESTÃO, DEIXA DE VALER ({mark['on']}): {mark['old_text']}\n  AGORA VALE: {mark['new_text']}")
+        print(f"\n{len(plan['add'])} decisões a acrescentar, {len(plan['superseded'])} sugestões de troca "
               f"({(datetime.now() - started).seconds} s). A memória não foi alterada.")
         if plan["unchecked"]:
             print(f"{plan['unchecked']} comparações por fazer: o modelo local não respondeu.")
@@ -510,16 +524,23 @@ def main(argv: list[str]) -> int:
             # O plano tem trechos das notas: só o dono pode ler.
             with os.fdopen(os.open(args[0], os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
                 json.dump(plan, fh, ensure_ascii=False, indent=1)
-            print(f"Para gravar: python -m core.brain.decisions aplicar {args[0]}")
+            print(f"Para gravar: python -m core.brain.decisions aplicar {args[0]} [números das trocas certas]")
         return 0
-    if command not in ("aplicar", "listar", "desmarcar") or (command == "aplicar" and len(args) != 1) \
+    if command not in ("aplicar", "marcar", "listar", "desmarcar") \
+            or (command == "aplicar" and not (args and all(a.isdigit() for a in args[1:]))) \
+            or (command == "marcar" and not (len(args) == 2 and all(a.isdigit() for a in args))) \
             or (command == "desmarcar" and not (args and all(a.isdigit() for a in args))):
         print(__doc__)
         return 2
     with database.SessionLocal() as db:
         if command == "aplicar":
-            out = apply_review(db, json.loads(Path(args[0]).read_text(encoding="utf-8")))
+            out = apply_review(db, json.loads(Path(args[0]).read_text(encoding="utf-8")),
+                               [int(a) for a in args[1:]])
             print(f"{out['added']} decisões acrescentadas, {out['superseded']} marcadas como substituídas.")
+        elif command == "marcar":
+            done = replace(db, int(args[0]), int(args[1]))
+            print("Marcada." if done else "Não marquei: confira os ids e se a nova já não foi trocada pela antiga.")
+            return 0 if done else 1
         elif command == "listar":
             for row in listing(db):
                 print(f"#{row['id']} substituída em {row['on']}: {row['text']}\n  agora vale: "
