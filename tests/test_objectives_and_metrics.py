@@ -1,7 +1,9 @@
 import contextvars
 import json
 import pytest
-from core import objectives, inference_metrics, local_model, models
+from core.session import objectives
+from core.llm import inference_metrics, local_model
+from core import models
 from core.config import settings
 from core.database import SessionLocal
 from tests.test_agent_loop import scripted
@@ -30,7 +32,7 @@ def test_tool_turn_has_plan_checkpoints_and_no_automatic_completion(client, monk
 
 
 def test_resume_does_not_recreate_proposals_even_after_approval(client, monkeypatch):
-    from core import tools
+    from core.toolbox import tools
     cid = conversation(client)
     scripted(monkeypatch, ['{"propose":{"tool":"backup.create","reason":"copy"}}', '{"answer":"Awaiting approval"}'])
     first = turn(client, cid).json()

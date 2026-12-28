@@ -1,7 +1,7 @@
 """Cliente Wazuh (API de leitura): só GET, TLS exigido, mapeamento de agentes e sem vazamento de credenciais."""
 import pytest
 
-from core import wazuh, wazuh_api
+from core.recon import wazuh, wazuh_api
 from core.config import settings
 
 

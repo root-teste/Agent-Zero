@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import pytest
 
-from core import arguments
+from core.session import arguments
 
 
 @pytest.mark.parametrize("reference", ["https://external.example/schema", "file:///private/schema", "../other.json"])

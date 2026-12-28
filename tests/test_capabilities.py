@@ -1,7 +1,8 @@
 """Registo de capacidades: destinos locais, escrita sempre por aprovação, sem vazamento e fallback limitado."""
 import pytest
 
-from core import capabilities, local_model
+from core.toolbox import capabilities
+from core.llm import local_model
 from core.config import settings
 
 

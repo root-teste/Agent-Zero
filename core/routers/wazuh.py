@@ -1,10 +1,10 @@
 """Wazuh: estado e agentes (leitura) para o painel. Sem credenciais, tokens ou endereços internos."""
 from fastapi import APIRouter, HTTPException, Request
 
-from .. import wazuh
-from .. import incident_triage
+from ..recon import wazuh
+from ..recon import incident_triage
 from ..config import settings
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(prefix="/wazuh", tags=["wazuh"])
 

@@ -19,8 +19,13 @@ from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
-from core import (cloud_model, database, diagnostics, knowledge, lab_tools, migrations, node_router, nodes, osint,
-                  sentinel, session_agent)
+from core.llm import cloud_model
+from core import database, migrations, sentinel
+from core.ops import diagnostics
+from core.brain import knowledge
+from core.lab import lab_tools, node_router, nodes
+from core.recon import osint
+from core.session import session_agent
 
 console = Console()
 HELP = """[bold]Comandos[/bold]
@@ -258,7 +263,7 @@ def _slash(session: session_agent.Session, line: str) -> bool:
         console.print(HELP)
     elif cmd == "/nuvem":
         if not cloud_model.configured():
-            console.print("[yellow]Defina NINEROUTER_API_KEY no .env ou rode: python -m core.lab_keys set NINEROUTER_API_KEY[/yellow]")
+            console.print("[yellow]Defina NINEROUTER_API_KEY no .env ou rode: python -m core.lab.lab_keys set NINEROUTER_API_KEY[/yellow]")
         else:
             session.mode = "cloud"
             console.print(f"[yellow]Modo NUVEM ({cloud_model.default_model()}): o contexto desta conversa sai da "

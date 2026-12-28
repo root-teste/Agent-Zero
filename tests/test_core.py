@@ -6,7 +6,8 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from core import database, models, scheduler_service
+from core import database, models
+from core.ops import scheduler_service
 from core.config import settings
 from core.main import app
 from core.routers.agent import claim_job
@@ -130,8 +131,8 @@ def test_claim_revalidates_scheduled_arguments(client, monkeypatch):
 
 
 def test_http_client_no_redirect_no_unbounded_wait(monkeypatch):
-    from core import http_client
-    with patch("core.http_client._requests.request") as request:
+    from core.integrations import http_client
+    with patch("core.integrations.http_client._requests.request") as request:
         http_client.get("http://127.0.0.1:8000/health")
         options = request.call_args.kwargs
         assert options["timeout"] == 15

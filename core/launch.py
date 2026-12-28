@@ -37,7 +37,7 @@ def main():
             if probe.connect_ex(("127.0.0.1", port)) == 0:
                 raise RuntimeError(f"Porta {port} já ocupada; nenhuma instância adicional foi iniciada.")
     data = ensure_private(data_directory())
-    from . import maintenance_restore
+    from .ops import maintenance_restore
     maintenance_restore.apply_pending()
     processes = []
     try:

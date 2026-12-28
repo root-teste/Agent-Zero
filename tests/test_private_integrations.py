@@ -2,7 +2,10 @@ import json
 import uuid
 from pathlib import Path
 import pytest
-from core import database, models, private_connections, immich, canonical_notes, calendar_bridge
+from core import database, models
+from core.guard import private_connections
+from core.integrations import immich, calendar_bridge
+from core.brain import canonical_notes
 from core.config import settings
 
 ALBUM = str(uuid.UUID(int=1))
@@ -85,7 +88,7 @@ def test_note_preview_backup_index_and_idempotent_approval(client, connected, tm
     assert note.read_text(encoding="utf-8") == "# Manual\nTexto novo.\n"
     repeat = client.post(f"/integrations/proposals/{proposal['id']}/approve", json={"digest": proposal["digest"], "consent": True}).json()
     assert repeat["result"]["backup_id"] == backup_id
-    from core.memory import search
+    from core.brain.memory import search
     assert search(str(tmp_path), "Manual", 3)[0]["content_sha256"] == result.json()["result"]["sha256"]
 
 
@@ -204,7 +207,7 @@ def test_private_vault_refuses_untrusted_backends(monkeypatch, module):
 
 
 def test_removed_photo_preserves_note_but_excludes_it_from_retrieval(client, connected, tmp_path):
-    from core import memory
+    from core.brain import memory
     scope, first = start_scope(client)
     item = first["items"][0]
     proposal = client.post("/integrations/notes/proposals", json={"path": "convite.md", "content": "# Convite\nInformação sintética.",
@@ -243,7 +246,7 @@ def test_read_transport_has_fixed_endpoints_and_no_redirects(monkeypatch):
 
 def test_postgres_connector_readonly_and_no_query_text(client, monkeypatch):
     import psycopg
-    from core import postgres_diagnostics
+    from core.integrations import postgres_diagnostics
     seen = []
     monkeypatch.setattr(private_connections, "load", lambda name: dict(CONFIG, username="reader", password="synthetic", database="test"))
     class Cursor:

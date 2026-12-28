@@ -1,6 +1,6 @@
 import pytest
 
-from core import command_policy as policy
+from core.guard import command_policy as policy
 
 
 @pytest.mark.parametrize("argv,expected", [

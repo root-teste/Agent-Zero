@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import ValidationError
-from .. import tools
-from ..rate_limiter import require_general_rate, require_chat_rate
+from ..toolbox import tools
+from ..guard.rate_limiter import require_general_rate, require_chat_rate
 
 router = APIRouter(prefix="/tools")
 

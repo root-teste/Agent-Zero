@@ -26,10 +26,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import models, session_agent
+from .. import models
+from ..session import session_agent
 from ..database import SessionLocal
 from ..logging_config import audit
-from ..rate_limiter import require_chat_rate, require_general_rate
+from ..guard.rate_limiter import require_chat_rate, require_general_rate
 
 router = APIRouter(prefix="/chat/live", tags=["chat-live"])
 logger = logging.getLogger(__name__)

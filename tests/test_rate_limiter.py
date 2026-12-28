@@ -1,6 +1,6 @@
 """Testes para rate limiting."""
 import pytest
-from core.rate_limiter import RateLimiter
+from core.guard.rate_limiter import RateLimiter
 
 
 def test_rate_limiter_allows_within_limit():
@@ -44,7 +44,7 @@ def test_rate_limiter_status():
 
 def test_client_key_ignores_forwarded_for_from_untrusted_peer(monkeypatch):
     from starlette.requests import Request
-    from core import rate_limiter
+    from core.guard import rate_limiter
     monkeypatch.setattr(rate_limiter, "TRUSTED_PROXIES", set())
 
     def request(peer, forwarded):

@@ -4,7 +4,7 @@ import json
 import re
 import time
 from core.config import settings
-from core import local_model
+from core.llm import local_model
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 DEFAULT_MODEL = None

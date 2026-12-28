@@ -9,7 +9,7 @@ import threading
 from core.clock import utc_now
 
 from agent.executor import execute_script_logic
-from core import http_client as requests
+from core.integrations import http_client as requests
 from core.config import settings
 
 logger = logging.getLogger(__name__)

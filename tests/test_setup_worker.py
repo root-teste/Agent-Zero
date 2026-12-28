@@ -41,7 +41,7 @@ def test_worker_refuses_disabled_execution(monkeypatch):
 
 
 def test_core_credential_never_follows_other_origin():
-    from core import http_client
-    with patch("core.http_client._requests.request", side_effect=AssertionError("must not send")):
+    from core.integrations import http_client
+    with patch("core.integrations.http_client._requests.request", side_effect=AssertionError("must not send")):
         with pytest.raises(ValueError):
             http_client.get("https://external.example/private")

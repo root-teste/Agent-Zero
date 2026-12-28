@@ -4,7 +4,9 @@ import json
 import pytest
 from sqlalchemy import text
 
-from core import brain_study, database, file_tools, knowledge, migrations, models
+from core.brain import brain_study, knowledge
+from core import database, migrations, models
+from core.toolbox import file_tools
 from core.config import settings
 
 

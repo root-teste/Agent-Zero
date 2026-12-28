@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from core import network_memory as nm
+from core.lab import network_memory as nm
 
 
 FIXTURE = {

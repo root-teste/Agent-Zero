@@ -5,8 +5,8 @@ Não escaneia; só lê o inventário carregado (semeado de ativos.json).
 """
 from fastapi import APIRouter, Request
 
-from .. import network_memory
-from ..rate_limiter import require_general_rate
+from ..lab import network_memory
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(prefix="/network", tags=["network"])
 

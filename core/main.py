@@ -4,12 +4,13 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from . import database, maintenance_lock, models, scheduler_service, migrations, queue_service
+from . import database, models, migrations
+from .ops import maintenance_lock, scheduler_service, queue_service
 from .config import settings
 from .routers import agent, agent_schedules, agent_tasks, brain, capabilities, chat, delegation, memory, notes, operations, scripts, tasks, tools, devices, network as network_router, wazuh as wazuh_router
-from .security import get_api_key
+from .guard.security import get_api_key
 from .logging_config import setup_logging, audit
-from .rate_limiter import require_general_rate
+from .guard.rate_limiter import require_general_rate
 
 setup_setup = False
 
@@ -29,22 +30,22 @@ async def _service_lifespan(app):
         setup_logging()
         setup_setup = True
     settings.validate()
-    from . import backup as backup_service
+    from .ops import backup as backup_service
     backup_service.before_schema_upgrade(database.engine, migrations.LATEST)
     migrations.initialize_schema(database.engine)
     with database.SessionLocal() as db:
         queue_service.reconcile(db, restart=True)
-        from . import agent_tasks as agent_tasks_service
+        from .session import agent_tasks as agent_tasks_service
         agent_tasks_service.reconcile(db)
-        from . import agent_schedules as schedules_service
+        from .session import agent_schedules as schedules_service
         schedules_service.reconcile(db)
-        from . import change_proposals
+        from .session import change_proposals
         change_proposals.reconcile(db)
-        from . import objectives
+        from .session import objectives
         objectives.reconcile(db)
     # Backup de segurança no arranque (não bloqueia o serviço).
     try:
-        from . import backup
+        from .ops import backup
         result = backup.create_backup()
         logging.getLogger(__name__).info("Backup de arranque: %s", result.get("status", "unknown"))
     except Exception:
@@ -52,7 +53,7 @@ async def _service_lifespan(app):
     if settings.SCHEDULER_ENABLED:
         scheduler_service.start_scheduler()
     if settings.AGENT_SCHEDULER_ENABLED:
-        from . import agent_schedules as schedules_service
+        from .session import agent_schedules as schedules_service
         schedules_service.start()
     audit.event("service.started", status="ok")
     try:
@@ -60,7 +61,7 @@ async def _service_lifespan(app):
     finally:
         audit.event("service.stopping", status="ok")
         scheduler_service.stop_scheduler()
-        from . import agent_schedules as schedules_service
+        from .session import agent_schedules as schedules_service
         schedules_service.stop()
 
 
@@ -91,7 +92,7 @@ app.add_middleware(
 
 # Integrar autenticação UI se habilitada
 try:
-    from . import ui_auth
+    from .guard import ui_auth
     if ui_auth.UI_AUTH_ENABLED:
         ui_auth._validate_config()
         app.add_middleware(ui_auth.UIAuthMiddleware)
@@ -145,8 +146,8 @@ def health(request: Request):
 def diagnostics(request: Request):
     """Diagnóstico do estado do sistema — sem conteúdo privado nem segredos."""
     require_general_rate(request)
-    from . import tools as tools_module
-    from . import backup
+    from .toolbox import tools as tools_module
+    from .ops import backup
     from .migrations import LATEST
     from sqlalchemy import func, select
     from .database import SessionLocal

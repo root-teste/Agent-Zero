@@ -22,7 +22,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import command_policy, database, file_tools, lab_tools, local_model, nodes
+from .guard import command_policy
+from . import database
+from .toolbox import file_tools
+from .lab import lab_tools, nodes
+from .llm import local_model
 from .runtime_paths import data_directory
 
 FILE_POLL_SECONDS = 5
@@ -385,7 +389,8 @@ class Runner:
 def main() -> None:
     from dotenv import load_dotenv
     load_dotenv()
-    from . import maintenance_lock, migrations
+    from .ops import maintenance_lock
+    from . import migrations
     with maintenance_lock.hold_service_lock():
         migrations.initialize_schema(database.engine)
         _run()

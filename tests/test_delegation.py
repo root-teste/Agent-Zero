@@ -5,7 +5,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from core import delegation, models, public_agent
+from core.session import delegation, public_agent
+from core import models
 from core.config import settings
 from core.database import SessionLocal
 
@@ -49,8 +50,8 @@ def test_unknown_topic_and_language_are_not_free_text(client):
 
 def test_preview_approval_and_disabled_dispatch_never_use_private_sources(client, monkeypatch):
     monkeypatch.setattr(settings, "PUBLIC_DELEGATION_ENABLED", False)
-    with patch("core.memory.search", side_effect=AssertionError("No memory access")), \
-         patch("core.local_model.chat", side_effect=AssertionError("No private model")), \
+    with patch("core.brain.memory.search", side_effect=AssertionError("No memory access")), \
+         patch("core.llm.local_model.chat", side_effect=AssertionError("No private model")), \
          patch("requests.Session", side_effect=AssertionError("No network")):
         item = approved(client)
         assert item["packet"]["classification"] == "public"
@@ -66,7 +67,7 @@ def test_packet_must_match_reviewed_catalog_even_with_new_digest(client, destina
         row.packet = {**row.packet, "objective": "private-marker"}
         row.packet_digest = delegation.digest(row.packet)
         db.commit()
-    with patch("core.public_agent.send", side_effect=AssertionError("must not send")):
+    with patch("core.session.public_agent.send", side_effect=AssertionError("must not send")):
         assert client.post(f"/delegations/{item['id']}/dispatch").status_code == 409
 
 
@@ -78,7 +79,7 @@ def test_approval_requires_matching_digest_and_precedes_dispatch(client, destina
 
 def test_completed_dispatch_is_idempotent_and_cannot_be_reapproved(client, destination):
     item = approved(client)
-    with patch("core.public_agent.send", return_value={"answer": "synthetic", "limits": [], "trust": "untrusted", "executed": False}) as send:
+    with patch("core.session.public_agent.send", return_value={"answer": "synthetic", "limits": [], "trust": "untrusted", "executed": False}) as send:
         first = client.post(f"/delegations/{item['id']}/dispatch")
         second = client.post(f"/delegations/{item['id']}/dispatch")
     assert first.json()["status"] == second.json()["status"] == "completed"
@@ -88,7 +89,7 @@ def test_completed_dispatch_is_idempotent_and_cannot_be_reapproved(client, desti
 
 def test_uncertain_result_never_retried(client, destination):
     item = approved(client)
-    with patch("core.public_agent.send", side_effect=public_agent.DelegationUnavailable("synthetic")) as send:
+    with patch("core.session.public_agent.send", side_effect=public_agent.DelegationUnavailable("synthetic")) as send:
         assert client.post(f"/delegations/{item['id']}/dispatch").json()["status"] == "uncertain"
         assert client.post(f"/delegations/{item['id']}/dispatch").status_code == 409
         assert send.call_count == 1
@@ -110,7 +111,7 @@ def test_concurrent_dispatch_sends_once(client, destination):
                 return dispatch(item["id"], db)["status"]
             except HTTPException as exc:
                 return exc.status_code
-    with patch("core.public_agent.send", side_effect=answer) as send, ThreadPoolExecutor(max_workers=2) as pool:
+    with patch("core.session.public_agent.send", side_effect=answer) as send, ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(run)
         assert entered.wait(5)
         second = pool.submit(run)
@@ -135,7 +136,7 @@ def mock_transport(message=None, status=200, chunks=None):
 def test_transport_sends_only_canonical_public_packet(destination):
     packet = delegation.build_packet(delegation.PublicTask(topic="queue_design"))
     session, _ = mock_transport()
-    with patch("core.public_agent.requests.Session", return_value=session):
+    with patch("core.session.public_agent.requests.Session", return_value=session):
         result = public_agent.send(packet, delegation.digest(packet))
     kwargs = session.post.call_args.kwargs
     assert json.loads(kwargs["json"]["messages"][1]["content"]) == packet

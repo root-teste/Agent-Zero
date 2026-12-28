@@ -40,7 +40,7 @@ def test_tools_do_not_return_host_identifiers_or_paths(client):
         if item.get("arguments_schema", {}).get("required"):
             assert client.post(f"/tools/{item['id']}/run", json={}).status_code == 422
             continue
-        with patch("core.reviewed_tools.command", side_effect=OSError()), patch("core.reviewed_tools.ollama", side_effect=ValueError()):
+        with patch("core.toolbox.reviewed_tools.command", side_effect=OSError()), patch("core.toolbox.reviewed_tools.ollama", side_effect=ValueError()):
             data = client.post(f"/tools/{item['id']}/run", json={}).json()["result"]
         assert not {"hostname", "username", "path", "ip", "password", "key"}.intersection(data)
 

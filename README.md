@@ -36,13 +36,13 @@ flowchart LR
 | Componente | Função |
 |---|---|
 | `core/main.py`, `core/routers/` | API FastAPI: chat com streaming (SSE), sessão ao vivo, ferramentas, memória, operações |
-| `core/session_agent.py` | Laço do agente: escolha de ferramentas por assunto, autorização, execução e resposta |
-| `core/command_policy.py` | Classificação de risco de comandos (Linux e Windows) e redação de segredos na saída |
-| `core/local_model.py` | Adaptador do Ollama: limites de contexto e saída, cancelamento, raciocínio opcional |
-| `core/knowledge.py` | Memória de longo prazo com busca de texto completo e orçamento de tokens |
-| `core/node_router.py`, `core/nodes.py` | Roteamento de comandos para os nós (SSH ou daemon inscrito) |
+| `core/session/session_agent.py` | Laço do agente: escolha de ferramentas por assunto, autorização, execução e resposta |
+| `core/guard/command_policy.py` | Classificação de risco de comandos (Linux e Windows) e redação de segredos na saída |
+| `core/llm/local_model.py` | Adaptador do Ollama: limites de contexto e saída, cancelamento, raciocínio opcional |
+| `core/brain/knowledge.py` | Memória de longo prazo com busca de texto completo e orçamento de tokens |
+| `core/lab/node_router.py`, `core/lab/nodes.py` | Roteamento de comandos para os nós (SSH ou daemon inscrito) |
 | `core/mcp_server.py` | Exposição das ferramentas por MCP, com autenticação por token |
-| `core/private_connections.py` | Credenciais no cofre do sistema operativo, nunca em disco |
+| `core/guard/private_connections.py` | Credenciais no cofre do sistema operativo, nunca em disco |
 | `core/sentinel.py` | Vigilância de arquivos e do lab com linha de base e alertas |
 
 ## Modelo de segurança
@@ -151,6 +151,16 @@ A suíte cobre o laço do agente, a política de comandos, a autorização de a�
 ```
 Agent-Zero/
 ├── core/              núcleo: API, agente, políticas, integrações
+│   ├── session/       conversa do agente, tarefas, agenda, delegação
+│   ├── llm/           modelo local e na nuvem
+│   ├── brain/         memória de longo prazo e notas
+│   ├── lab/           nós, SSH, rede e monitores
+│   ├── guard/         política de comandos, escopo, login, credenciais
+│   ├── recon/         OSINT, Shodan, pentest, Wazuh
+│   ├── integrations/  Immich, calendário, Paperclip, mensagens
+│   ├── media/         tela, voz, transcrição
+│   ├── ops/           backup, restauração, diagnóstico, fila
+│   ├── toolbox/       catálogo de ferramentas e leitura de arquivos
 │   └── routers/       rotas FastAPI
 ├── cli/               chat do agente no terminal (az chat)
 ├── agent/             daemon dos nós e worker de scripts

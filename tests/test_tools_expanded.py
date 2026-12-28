@@ -1,6 +1,7 @@
 """Testes para ferramentas expandidas e streaming/cancelamento."""
 import pytest
-from core import tools, local_model
+from core.toolbox import tools
+from core.llm import local_model
 from threading import Event
 
 

@@ -4,7 +4,8 @@ import socket
 
 import pytest
 
-from core import net_client, net_probe
+from core.integrations import net_client
+from core.lab import net_probe
 
 
 def test_request_resolves_dns_once_and_pins_the_validated_ip(monkeypatch):

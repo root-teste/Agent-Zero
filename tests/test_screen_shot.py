@@ -3,7 +3,8 @@ import os
 
 import pytest
 
-from core import desktop, session_agent
+from core.media import desktop
+from core.session import session_agent
 
 
 class _FakeImage:
@@ -23,7 +24,7 @@ def test_screen_shot_is_registered_as_a_change(monkeypatch):
     monkeypatch.setenv("AZ_TOOL_MODE", "json")
     tools = session_agent.build_tools()
     assert "screen.shot" in tools
-    import core.command_policy as cp
+    import core.guard.command_policy as cp
     assert tools["screen.shot"].risk == cp.CHANGE          # escreve em disco: pede aprovação
 
 

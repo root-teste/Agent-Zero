@@ -1,6 +1,7 @@
 import json
 
-from core import local_model, session_agent
+from core.llm import local_model
+from core.session import session_agent
 
 
 def _session(events):

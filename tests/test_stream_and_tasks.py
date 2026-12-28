@@ -3,7 +3,10 @@ import json
 
 import pytest
 
-from core import agent_tasks, local_model, models, tools
+from core.session import agent_tasks
+from core.llm import local_model
+from core import models
+from core.toolbox import tools
 from core.database import SessionLocal
 from core.routers import chat
 

@@ -9,7 +9,7 @@ Vale para o contexto que o agente recebe a cada pedido, para `memory.recall` e p
 1. Baixe o modelo de vetores, multilíngue: `ollama pull bge-m3`.
 2. No serviço do Ollama, use `OLLAMA_MAX_LOADED_MODELS=2` e reinicie-o. **Com o valor 1, cada pergunta descarrega o modelo de conversa e o recarrega em seguida, o que deixa tudo lento.**
 3. No `.env`: `AGENT_ZERO_ENABLE_SEMANTIC_MEMORY=true`.
-4. Crie o índice: `python -m core.semantic index`. Pode interromper; ele continua de onde parou.
+4. Crie o índice: `python -m core.brain.semantic index`. Pode interromper; ele continua de onde parou.
 5. Reinicie a API, o chat e o MCP.
 
 Itens novos são indexados em segundo plano, até 256 por minuto, quando a memória é consultada. Até lá são encontrados por palavras.
@@ -17,8 +17,8 @@ Itens novos são indexados em segundo plano, até 256 por minuto, quando a memó
 ## Conferir
 
 ```bash
-python -m core.semantic status
-python -m core.semantic compare "existe cópia de segurança?"   # antes x depois, sem alterar nada
+python -m core.brain.semantic status
+python -m core.brain.semantic compare "existe cópia de segurança?"   # antes x depois, sem alterar nada
 ```
 
 Se vierem itens sem relação, suba `SEMANTIC_MIN_SCORE`; se faltarem, baixe. O valor certo depende do modelo. Trocar `OLLAMA_EMBED_MODEL` exige indexar de novo.

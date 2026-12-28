@@ -4,13 +4,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .. import (database, models, immich, canonical_notes, change_proposals,
-                private_connections, calendar_bridge, sqlite_lab, postgres_diagnostics, maintenance_restore)
-from ..rate_limiter import require_general_rate
+from .. import database, models
+from ..integrations import immich, calendar_bridge, postgres_diagnostics
+from ..brain import canonical_notes
+from ..session import change_proposals
+from ..guard import private_connections
+from ..ops import sqlite_lab, maintenance_restore
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(prefix="/integrations", dependencies=[Depends(require_general_rate)])
 
-from .. import service_monitors
+from ..lab import service_monitors
 
 
 class MonitorConnection(BaseModel):
@@ -288,7 +292,7 @@ async def repair_proposal(request: Request):
 
 @router.get("/sqlite/backups")
 def backups():
-    from .. import backup
+    from ..ops import backup
     return _guard(backup.list_backups)
 
 

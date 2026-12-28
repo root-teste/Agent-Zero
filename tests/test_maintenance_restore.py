@@ -2,7 +2,8 @@ import sqlite3
 from contextlib import closing
 import pytest
 from sqlalchemy import create_engine
-from core import maintenance_restore as restore, backup, migrations
+from core.ops import maintenance_restore as restore, backup
+from core import migrations
 
 
 @pytest.fixture
@@ -76,7 +77,7 @@ def test_online_or_pending_journal_restore_refused(environment, monkeypatch):
 
 
 def test_restore_refused_while_any_service_holds_db_lock(environment):
-    from core import maintenance_lock
+    from core.ops import maintenance_lock
     live, saved = environment
     plan = restore.prepare(saved.name)
     restore.approve(plan["id"])

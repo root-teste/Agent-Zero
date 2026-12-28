@@ -2,12 +2,13 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import models, queue_service
+from .. import models
+from ..ops import queue_service
 from ..clock import utc_now
 from ..config import settings
 from ..database import get_db
 from ..migrations import LATEST
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(prefix="/operations", dependencies=[Depends(require_general_rate)])
 

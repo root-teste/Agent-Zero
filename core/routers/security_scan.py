@@ -7,9 +7,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import osint_shodan, pentest_tools
+from ..recon import osint_shodan, pentest_tools
 from ..logging_config import audit
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(tags=["security"])
 

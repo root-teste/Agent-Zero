@@ -2,10 +2,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from .. import agent_tasks
+from ..session import agent_tasks
 from ..database import get_db
 from ..logging_config import audit
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(prefix="/agent-tasks", tags=["agent-tasks"])
 

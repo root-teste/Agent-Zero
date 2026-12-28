@@ -2,14 +2,14 @@ from unittest.mock import patch
 
 import pytest
 
-from core import delegation, public_agent
+from core.session import delegation, public_agent
 from core.config import settings
 
 
 def test_routing_never_reads_private_context_or_contacts_network(client, monkeypatch):
     monkeypatch.setattr(settings, "LOCAL_MODEL_ENABLED", False)
     with patch("requests.Session", side_effect=AssertionError("No network")), patch(
-        "core.memory.search", side_effect=AssertionError("No memory access")
+        "core.brain.memory.search", side_effect=AssertionError("No memory access")
     ):
         routine = client.post("/orchestration/route", json={"kind": "routine"}).json()
         assert routine["route"] == "local_tool" and routine["executed"] is False

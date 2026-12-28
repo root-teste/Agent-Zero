@@ -1,7 +1,8 @@
 from datetime import timedelta
 import hashlib
 
-from core import database, models, queue_service
+from core import database, models
+from core.ops import queue_service
 from core.clock import utc_now
 from core.config import settings
 
@@ -108,7 +109,7 @@ def test_scheduler_pauses_when_previous_effect_is_uncertain(client, monkeypatch)
     with database.SessionLocal() as db:
         db.get(models.Job, job["id"]).status = "uncertain"
         db.commit()
-    from core.scheduler_service import check_scheduled_scripts
+    from core.ops.scheduler_service import check_scheduled_scripts
     check_scheduled_scripts()
     assert len(client.get("/jobs").json()) == 1
 

@@ -30,7 +30,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .rate_limiter import RateLimiter
+from .guard.rate_limiter import RateLimiter
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 FORBIDDEN_FIELDS = ("tools", "tool_choice", "functions", "function_call", "parallel_tool_calls")

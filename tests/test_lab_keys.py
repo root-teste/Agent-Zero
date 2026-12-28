@@ -1,7 +1,10 @@
 """Chaves do lab: .env primeiro, cofre depois, valor nunca exposto."""
 import pytest
 
-from core import cloud_model, lab_keys, paperclip_client, private_connections
+from core.llm import cloud_model
+from core.lab import lab_keys
+from core.integrations import paperclip_client
+from core.guard import private_connections
 
 
 @pytest.fixture
@@ -99,6 +102,6 @@ def test_paperclip_exige_id_da_empresa(vault, monkeypatch):
     lab_keys.save("PAPERCLIP_API_KEY", "sintetica-pc")
     monkeypatch.delenv("PAPERCLIP_COMPANY_ID", raising=False)
     import pytest
-    from core import paperclip_client
+    from core.integrations import paperclip_client
     with pytest.raises(paperclip_client.PaperclipUnavailable, match="PAPERCLIP_COMPANY_ID"):
         paperclip_client._cfg()

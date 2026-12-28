@@ -1,6 +1,10 @@
 """Evidence, recovery and bounded work; synthetic database, no remote systems."""
 import pytest
-from core import action_results, agent_loop, agent_schedules, agent_tasks, backup, local_model, models, tools
+from core.session import action_results, agent_loop, agent_schedules, agent_tasks
+from core.ops import backup
+from core.llm import local_model
+from core import models
+from core.toolbox import tools
 from core.clock import utc_now
 from core.database import SessionLocal
 

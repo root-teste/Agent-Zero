@@ -23,7 +23,11 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from .config import settings
-from . import network_memory, learn_tools, pentest_tools, transcribe_tools, tools as core_tools
+from .lab import network_memory
+from .brain import learn_tools
+from .recon import pentest_tools
+from .media import transcribe_tools
+from .toolbox import tools as core_tools
 
 SERVER_NAME = "agente-zero"
 
@@ -193,7 +197,7 @@ def _db(fn):
     annotations=_read_only("Aparelhos do lab"),
 )
 def node_list() -> dict:
-    from . import nodes
+    from .lab import nodes
     def run(db):
         nodes.sync_from_inventory(db)
         return {"nodes": nodes.list_nodes(db)}
@@ -206,7 +210,7 @@ def node_list() -> dict:
     annotations=_read_only("Rota para aparelho"),
 )
 def node_route(host: str) -> dict:
-    from . import node_router
+    from .lab import node_router
     return _db(lambda db: node_router.explain(db, host))
 
 
@@ -218,7 +222,8 @@ def node_route(host: str) -> dict:
                                 destructiveHint=True, openWorldHint=False),
 )
 def node_exec(host: str, argv: list[str], timeout: int = 60) -> dict:
-    from . import command_policy, node_router
+    from .guard import command_policy
+    from .lab import node_router
     if host.strip().lower() in ("local", "localhost", "127.0.0.1"):
         return {"ok": False, "error": "Comandos no próprio .104 só pela sessão local (az chat)."}
     if command_policy.classify(argv) == command_policy.DENIED:
@@ -234,7 +239,7 @@ def node_exec(host: str, argv: list[str], timeout: int = 60) -> dict:
     annotations=_read_only("Memória de longo prazo"),
 )
 def memory_recall(query: str, limit: int = 8) -> dict:
-    from . import knowledge
+    from .brain import knowledge
     return _db(lambda db: knowledge.recall(db, query, max(1, min(int(limit), 20))))
 
 
@@ -244,7 +249,7 @@ def memory_recall(query: str, limit: int = 8) -> dict:
     annotations=_read_only("Custo da memória"),
 )
 def memory_cost() -> dict:
-    from . import knowledge
+    from .brain import knowledge
     return _db(knowledge.cost_report)
 
 
@@ -260,7 +265,7 @@ def memory_cost() -> dict:
 )
 async def agent_delegate(task: str, context: str = "", issue: str = "", private: bool = False) -> dict:
     import anyio
-    from . import delegate
+    from .session import delegate
     job_id = delegate.submit(task, context, issue or None, private)
     return await anyio.to_thread.run_sync(lambda: delegate.wait(job_id))
 
@@ -273,7 +278,7 @@ async def agent_delegate(task: str, context: str = "", issue: str = "", private:
 )
 async def agent_result(job_id: str) -> dict:
     import anyio
-    from . import delegate
+    from .session import delegate
     return await anyio.to_thread.run_sync(lambda: delegate.wait(job_id))
 
 
@@ -366,7 +371,7 @@ def _ensure_console(name: str = "mcp_server") -> None:
 
 def main() -> None:
     _ensure_console()
-    from . import maintenance_lock
+    from .ops import maintenance_lock
     with maintenance_lock.hold_service_lock():
         _run()
 

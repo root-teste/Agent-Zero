@@ -1,7 +1,7 @@
 import io
 import wave
 import pytest
-from core import speech
+from core.media import speech
 from core.config import settings
 
 

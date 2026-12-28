@@ -1,7 +1,11 @@
 """Escopo de rede, memória de observações, ações ativas com confirmação e Shodan (sem rede real)."""
 import pytest
 
-from core import database, migrations, observations, osint_shodan, pentest_tools, scope, tools
+from core import database, migrations
+from core.session import observations
+from core.recon import osint_shodan, pentest_tools
+from core.guard import scope
+from core.toolbox import tools
 from core.config import settings
 
 

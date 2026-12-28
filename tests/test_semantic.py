@@ -8,7 +8,9 @@ import pytest
 import requests
 from sqlalchemy import text
 
-from core import database, knowledge, local_model, migrations, models, semantic
+from core import database, migrations, models
+from core.brain import knowledge, semantic
+from core.llm import local_model
 from core.config import settings
 
 CONCEPTS = [("cópia de segurança", "backup", "perder"), ("placa de vídeo", "gpu", "rtx"), ("proxmox", "virtual")]

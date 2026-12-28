@@ -3,10 +3,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from .. import delegation, models, public_agent
+from ..session import delegation, public_agent
+from .. import models
 from ..config import settings
 from ..database import get_db
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(prefix="/delegations", dependencies=[Depends(require_general_rate)])
 

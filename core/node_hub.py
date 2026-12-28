@@ -19,7 +19,9 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import database, maintenance_lock, migrations, nodes
+from . import database, migrations
+from .ops import maintenance_lock
+from .lab import nodes
 
 logger = logging.getLogger(__name__)
 MAX_BODY = 256 * 1024

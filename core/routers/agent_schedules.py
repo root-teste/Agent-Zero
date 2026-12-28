@@ -3,10 +3,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from .. import agent_schedules
+from ..session import agent_schedules
 from ..database import get_db
 from ..logging_config import audit
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(prefix="/agent-schedules", tags=["agent-schedules"])
 

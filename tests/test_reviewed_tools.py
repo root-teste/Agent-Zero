@@ -3,7 +3,8 @@ from unittest.mock import patch
 
 import pytest
 
-from core import reviewed_tools as reviewed, tools, local_model
+from core.toolbox import reviewed_tools as reviewed, tools
+from core.llm import local_model
 from core.config import settings
 
 
@@ -79,7 +80,7 @@ def test_generation_uses_local_adapter_and_shared_lock(client, monkeypatch):
         calls.append((messages, kw))
         return '{"summary":"Síntese local"}', "synthetic"
     monkeypatch.setattr(local_model, "chat", chat)
-    with patch("core.public_agent.send", side_effect=AssertionError("No external provider")):
+    with patch("core.session.public_agent.send", side_effect=AssertionError("No external provider")):
         result = client.post("/tools/learn.summarize/run", json={"text": "Texto de estudo"}).json()["result"]
     assert result["available"] and result["verified"] is False
     assert calls[0][1]["json_mode"] is True

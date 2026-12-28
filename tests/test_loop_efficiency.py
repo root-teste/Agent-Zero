@@ -2,7 +2,9 @@
 import json
 from threading import Event
 import pytest
-from core import agent_loop, local_model, tools
+from core.session import agent_loop
+from core.llm import local_model
+from core.toolbox import tools
 from core.config import settings
 from core.routers import chat
 from tests.test_agent_loop import scripted

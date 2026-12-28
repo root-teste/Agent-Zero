@@ -1,7 +1,7 @@
 """Testes do leitor de notas do segundo cérebro (somente leitura, dados sintéticos)."""
 import pytest
 
-from core import brain_notes
+from core.brain import brain_notes
 from core.config import settings
 
 

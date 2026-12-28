@@ -1,7 +1,10 @@
 import pytest
 from sqlalchemy import text
 
-from core import command_policy, database, knowledge, migrations, models, session_agent
+from core.guard import command_policy
+from core import database, migrations, models
+from core.brain import knowledge
+from core.session import session_agent
 
 
 @pytest.fixture

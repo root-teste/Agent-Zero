@@ -1,4 +1,4 @@
-from core import local_model
+from core.llm import local_model
 from core.config import settings
 
 

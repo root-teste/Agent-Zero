@@ -3,8 +3,12 @@ import json
 
 import pytest
 
-from core import command_policy as cp
-from core import database, delegate, diagnostics, lab_tools, migrations, models, osint, sentinel, session_agent
+from core.guard import command_policy as cp
+from core import database, migrations, models, sentinel
+from core.session import delegate, session_agent
+from core.ops import diagnostics
+from core.lab import lab_tools
+from core.recon import osint
 from sqlalchemy import text
 
 
@@ -117,7 +121,7 @@ def test_dossier_saves_sources_and_survives_a_failing_source(state, monkeypatch)
 
 
 def test_osint_gate_asks_once_and_delegation_never_gets_it(db, monkeypatch):
-    from core import local_model
+    from core.llm import local_model
     replies = iter([json.dumps({"tool": "osint.dns", "args": {"target": "exemplo.com"}}),
                     json.dumps({"tool": "osint.whois", "args": {"target": "exemplo.com"}}),
                     json.dumps({"answer": "ok"})])
@@ -137,7 +141,7 @@ def test_osint_gate_asks_once_and_delegation_never_gets_it(db, monkeypatch):
 # Sentinela: arquivos
 # ---------------------------------------------------------------------------
 def test_waits_for_a_specific_file_then_summarizes_once(state, monkeypatch):
-    from core import local_model
+    from core.llm import local_model
     monkeypatch.setattr(local_model, "chat", lambda *a, **k: ("O relatório diz que o backup falhou no dia 15.", "fake"))
     out = sentinel.add_watch("relatorio.txt", "summarize", note="relatório do backup")
     assert out["once"] and out["watching"].endswith("relatorio.txt")
@@ -153,7 +157,7 @@ def test_waits_for_a_specific_file_then_summarizes_once(state, monkeypatch):
 
 
 def test_folder_watch_ignores_existing_and_fires_on_new_or_changed(state, monkeypatch):
-    from core import local_model
+    from core.llm import local_model
     monkeypatch.setattr(local_model, "chat", lambda *a, **k: ("resumo", "fake"))
     (sentinel.inbox() / "antigo.txt").write_text("já estava aqui", encoding="utf-8")
     (sentinel.inbox() / "secrets.txt").write_text("senha", encoding="utf-8")
@@ -170,7 +174,7 @@ def test_folder_watch_ignores_existing_and_fires_on_new_or_changed(state, monkey
 
 
 def test_watch_refuses_folders_outside_allowed_roots(state, tmp_path):
-    from core import file_tools
+    from core.toolbox import file_tools
     outside = tmp_path / "fora"
     outside.mkdir()
     with pytest.raises(file_tools.FileBlocked):
@@ -297,7 +301,7 @@ def test_diagnostics_reports_broken_and_optional(db, state, monkeypatch):
 
 
 def test_request_that_needs_an_action_is_challenged_when_no_tool_ran(db, monkeypatch):
-    from core import local_model
+    from core.llm import local_model
     replies = iter([json.dumps({"answer": "Pronto, anotado."}),
                     json.dumps({"tool": "memory.remember", "args": {"text": "O backup roda todo dia às 3h."}}),
                     json.dumps({"answer": "Guardei: o backup roda às 3h."})])
@@ -339,7 +343,7 @@ def test_external_programs_start_without_a_console_window():
 def test_web_chat_tools_use_the_session_agent(db, monkeypatch):
     """O chat web/painel com ferramentas passa pelo agente da sessão (aparelhos do lab), não pelo laço antigo."""
     from fastapi.testclient import TestClient
-    from core import local_model
+    from core.llm import local_model
     from core.config import settings
     from core.main import app
     monkeypatch.setenv("AZ_CHAT_ENGINE", "session")
@@ -376,7 +380,7 @@ def test_web_chat_tools_use_the_session_agent(db, monkeypatch):
 
 def _proposed(db, tool, args, risk="change", hours_ago=0):
     from datetime import timedelta
-    from core import agent_tasks
+    from core.session import agent_tasks
     from core.clock import utc_now
     conv = models.Conversation(title="painel")
     db.add(conv)
@@ -389,7 +393,7 @@ def _proposed(db, tool, args, risk="change", hours_ago=0):
 
 
 def test_panel_proposal_is_deduplicated_and_rejectable(db):
-    from core import agent_tasks
+    from core.session import agent_tasks
     first = _proposed(db, "node.exec", {"host": "vm-sv1", "argv": ["systemctl", "restart", "nginx"], "timeout": 60})
     again = agent_tasks.propose_action(db, first.conversation_id, "node.exec",
                                        {"host": "vm-sv1", "argv": ["systemctl", "restart", "nginx"], "timeout": 60}, "change")
@@ -405,7 +409,7 @@ def test_panel_fix_proposal_shows_every_step(db):
 
 
 def test_old_proposal_expires_instead_of_running(db, monkeypatch):
-    from core import agent_tasks
+    from core.session import agent_tasks
     ran = []
     monkeypatch.setattr(session_agent, "_node_exec", lambda s, a: ran.append(a.argv) or {"status": "done"})
     task = _proposed(db, "node.exec", {"host": "vm-sv1", "argv": ["reboot"], "timeout": 60}, "destructive", hours_ago=13)
@@ -415,7 +419,8 @@ def test_old_proposal_expires_instead_of_running(db, monkeypatch):
 
 def test_old_plain_proposal_also_expires_instead_of_running(db, monkeypatch):
     from datetime import timedelta
-    from core import agent_tasks, tools
+    from core.session import agent_tasks
+    from core.toolbox import tools
     from core.clock import utc_now
     ran = []
     monkeypatch.setattr(tools, "run", lambda tool_id, args: ran.append(tool_id) or {"ok": True})
@@ -435,7 +440,7 @@ def test_old_plain_proposal_also_expires_instead_of_running(db, monkeypatch):
     ("osint.dns", {"target": "exemplo.com"}),
 ])
 def test_approval_revalidates_and_never_runs_invalid_actions(db, monkeypatch, tool, args):
-    from core import agent_tasks
+    from core.session import agent_tasks
     ran = []
     monkeypatch.setattr(session_agent, "_node_exec", lambda s, a: ran.append(a.argv) or {"status": "done"})
     out = agent_tasks.approve(db, _proposed(db, tool, args).id)
@@ -443,7 +448,7 @@ def test_approval_revalidates_and_never_runs_invalid_actions(db, monkeypatch, to
 
 
 def test_failed_action_is_reported_as_failed(db, monkeypatch):
-    from core import agent_tasks
+    from core.session import agent_tasks
     monkeypatch.setattr(session_agent, "_node_exec",
                         lambda s, a: {"ok": False, "status": "failed", "exit_code": 1, "stderr": "Unit nginx not found"})
     out = agent_tasks.approve(db, _proposed(db, "node.exec", {"host": "vm-sv1", "argv": ["systemctl", "restart", "nginx"],

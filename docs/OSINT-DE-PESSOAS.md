@@ -14,7 +14,7 @@ Toda pesquisa pertence a um **caso**, aberto com alvo, motivo e base (`proprio`,
 | `people.reverse_image` | páginas onde a mesma imagem já apareceu | `GOOGLE_VISION_KEY` |
 | `people.compare_faces` | compara duas fotos suas, no próprio PC | OpenCV e modelos |
 
-As chaves podem ir no `.env` ou no cofre: `python -m core.lab_keys set PORTAL_TRANSPARENCIA_KEY`.
+As chaves podem ir no `.env` ou no cofre: `python -m core.lab.lab_keys set PORTAL_TRANSPARENCIA_KEY`.
 
 ## Instalação
 **Maigret**, num ambiente separado para não misturar dependências:

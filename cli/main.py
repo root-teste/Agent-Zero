@@ -2,7 +2,7 @@
 
 import os
 import json
-from core import http_client as requests
+from core.integrations import http_client as requests
 from core.config import settings
 from dotenv import load_dotenv
 import typer

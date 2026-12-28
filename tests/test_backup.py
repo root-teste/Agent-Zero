@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 import pytest
 
-from core import backup
+from core.ops import backup
 
 
 def test_backup_directory_defaults_to_localappdata(monkeypatch):
@@ -23,7 +23,7 @@ def test_backup_directory_uses_custom(monkeypatch):
 
 
 def test_database_path_returns_none_for_memory():
-    with patch("core.backup.settings") as mock_settings:
+    with patch("core.ops.backup.settings") as mock_settings:
         mock_settings.DATABASE_URL = "sqlite:///:memory:"
         assert backup.database_path() is None
 

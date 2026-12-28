@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from core import command_policy, delegate, osint, people, session_agent
+from core.guard import command_policy
+from core.session import delegate, session_agent
+from core.recon import osint, people
 from tests.test_photo_meta import jpeg
 
 

@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from core import node_ssh
+from core.lab import node_ssh
 from core.routers import live
 
 
