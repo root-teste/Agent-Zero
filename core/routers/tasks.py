@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List
 from .. import models, database, schemas
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(dependencies=[Depends(require_general_rate)])
 

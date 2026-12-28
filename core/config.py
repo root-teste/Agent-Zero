@@ -27,7 +27,7 @@ class Settings:
     # Limite de saida sem raciocinio; 1024 cortava respostas longas do laboratorio (done_reason=length).
     OLLAMA_NUM_PREDICT = max(256, min(int(os.getenv("OLLAMA_NUM_PREDICT", "1024")), 8192))
     OLLAMA_LAB_MODEL = os.getenv("OLLAMA_LAB_MODEL", "huihui_ai/qwen3.5-abliterated:9b")
-    # Busca por significado na memória (core/semantic.py). Modelo multilíngue de vetores, no mesmo Ollama.
+    # Busca por significado na memória (core/brain/semantic.py). Modelo multilíngue de vetores, no mesmo Ollama.
     SEMANTIC_MEMORY_ENABLED = os.getenv("AGENT_ZERO_ENABLE_SEMANTIC_MEMORY", "false").lower() == "true"
     OLLAMA_EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL", "bge-m3")
     OLLAMA_EMBED_CPU = os.getenv("OLLAMA_EMBED_CPU", "true").lower() == "true"

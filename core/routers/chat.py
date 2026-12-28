@@ -10,15 +10,20 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import agent_loop, agent_schedules, agent_tasks, memory, local_model, models, wazuh
+from ..session import agent_loop, agent_schedules, agent_tasks
+from ..brain import memory
+from ..llm import local_model
+from .. import models
+from ..recon import wazuh
 from ..config import settings
 from ..clock import utc_now
-from ..language_policy import RESPONSE_LANGUAGE, requests_json, source_language_instruction
-from .. import verified_calculations
-from .. import objectives, inference_metrics
+from ..llm.language_policy import RESPONSE_LANGUAGE, requests_json, source_language_instruction
+from ..toolbox import verified_calculations
+from ..session import objectives
+from ..llm import inference_metrics
 from ..database import SessionLocal, get_db
 from ..logging_config import audit
-from ..rate_limiter import require_chat_rate, require_general_rate
+from ..guard.rate_limiter import require_chat_rate, require_general_rate
 
 router = APIRouter(prefix="/chat")
 logger = logging.getLogger(__name__)
@@ -176,7 +181,7 @@ def _session_engine() -> bool:
 def _session_reply(db, conversation_id, messages, body):
     """Roda o pedido no agente da sessão. Leitura executa na hora; o que muda algo NÃO executa: vira uma
     tarefa proposta com os argumentos exatos, aprovada (ou não) pelo operador no cartão do painel."""
-    from .. import delegate, session_agent
+    from ..session import delegate, session_agent
     used, wanted = [], []
 
     def on_event(kind, data):
@@ -331,7 +336,7 @@ def send(request: Request, conversation_id: int, body: Turn, db: Session = Depen
             status = objectives.result_status(objective.id, stop[0])
             objectives.finish(objective.id, status, stop[0])
         audit.event("message.sent", resource=f"conv:{conversation_id}/model:{actual_model}", actor="user")
-        from ..orchestration import objective_route
+        from ..session.orchestration import objective_route
         return {"content": answer, "model": actual_model, "sources": sources, "objective_id": objective.id if objective else None,
                 "routing": objective_route(objective) if objective else {"route": "local_model", "private_export": False, "automatic_fallback": False}}
     finally:

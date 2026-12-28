@@ -4,7 +4,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from core import security, ui_auth
+from core.guard import security, ui_auth
 from core.config import settings
 
 

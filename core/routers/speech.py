@@ -3,9 +3,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
-from .. import speech
-from .. import speech_language
-from ..rate_limiter import require_chat_rate
+from ..media import speech
+from ..media import speech_language
+from ..guard.rate_limiter import require_chat_rate
 
 router = APIRouter(prefix="/speech")
 speech_lock = Lock()

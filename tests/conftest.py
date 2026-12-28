@@ -78,7 +78,7 @@ def _offline_boundaries(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter():
     """Limpa o rate limiter entre testes para evitar interferências."""
-    from core import rate_limiter, ui_auth
+    from core.guard import rate_limiter, ui_auth
     rate_limiter.chat_limiter._buckets.clear()
     rate_limiter.general_limiter._buckets.clear()
     ui_auth.login_limiter._buckets.clear()

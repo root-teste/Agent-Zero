@@ -4,7 +4,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core import agent_loop, incident_triage, local_model, tools, wazuh
+from core.session import agent_loop
+from core.recon import incident_triage, wazuh
+from core.llm import local_model
+from core.toolbox import tools
 from core.config import settings
 
 

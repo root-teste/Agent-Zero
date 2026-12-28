@@ -4,7 +4,10 @@ import json
 import pytest
 from sqlalchemy import text
 
-from core import database, delegate, local_model, migrations, models, paperclip_client
+from core import database, migrations, models
+from core.session import delegate
+from core.llm import local_model
+from core.integrations import paperclip_client
 
 
 @pytest.fixture

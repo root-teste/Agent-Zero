@@ -1,5 +1,6 @@
 import sqlite3
-from core import memory, local_model
+from core.brain import memory
+from core.llm import local_model
 from core.config import settings
 
 
@@ -54,7 +55,7 @@ def test_reasoning_profile_has_its_own_output_budget(monkeypatch):
 
 
 def test_verified_dates_are_general_and_refuse_ambiguous_inputs():
-    from core.verified_calculations import inspect_request
+    from core.toolbox.verified_calculations import inspect_request
     assert inspect_request('Add 90 minutes to 2027-12-31T23:15:00Z')['result']=='2028-01-01T00:45:00Z'
     assert inspect_request('Converta 2027-04-12T09:00:00+05:30 para UTC')['result']=='2027-04-12T03:30:00Z'
     assert inspect_request('Subtraia 2 horas de 2027-01-01T00:30:00Z')['result']=='2026-12-31T22:30:00Z'
@@ -65,7 +66,7 @@ def test_verified_dates_are_general_and_refuse_ambiguous_inputs():
 
 def test_requested_json_and_length_cutoff(monkeypatch):
     import pytest
-    from core.language_policy import requests_json
+    from core.llm.language_policy import requests_json
     assert requests_json('Retorne apenas JSON com o resultado.')
     assert requests_json('Return JSON only.')
     assert not requests_json('Explique o formato JSON.')
@@ -78,7 +79,7 @@ def test_requested_json_and_length_cutoff(monkeypatch):
 
 
 def test_source_language_does_not_override_original_request():
-    from core.language_policy import source_language_instruction
+    from core.llm.language_policy import source_language_instruction
     assert 'Answer the original request in English' in source_language_instruction('When is the deadline for project Nimbus?')
     assert 'Answer the original request in English' in source_language_instruction('Responda em inglês: qual é o prazo?')
     assert 'português brasileiro' in source_language_instruction('Please answer in Brazilian Portuguese: when is it due?')

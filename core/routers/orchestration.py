@@ -2,10 +2,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from .. import orchestration
-from ..rate_limiter import require_general_rate
+from ..session import orchestration
+from ..guard.rate_limiter import require_general_rate
 from ..database import get_db
-from .. import models, paperclip_bridge
+from .. import models
+from ..integrations import paperclip_bridge
 
 router = APIRouter(prefix="/orchestration")
 

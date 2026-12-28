@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import memory
+from ..brain import memory
 from ..config import settings
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(dependencies=[Depends(require_general_rate)])
 

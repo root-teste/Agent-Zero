@@ -87,10 +87,10 @@ No Windows o cofre usa DPAPI. No Linux usa o **Secret Service** da sessão (KWal
 Chaves de serviços do lab:
 
 ```bash
-.venv/bin/python -m core.lab_keys set NINEROUTER_API_KEY   # pede o valor sem eco
-.venv/bin/python -m core.lab_keys set PAPERCLIP_API_KEY
-.venv/bin/python -m core.lab_keys status                   # mostra a origem (.env ou cofre), nunca o valor
-.venv/bin/python -m core.lab_keys test                     # só GET
+.venv/bin/python -m core.lab.lab_keys set NINEROUTER_API_KEY   # pede o valor sem eco
+.venv/bin/python -m core.lab.lab_keys set PAPERCLIP_API_KEY
+.venv/bin/python -m core.lab.lab_keys status                   # mostra a origem (.env ou cofre), nunca o valor
+.venv/bin/python -m core.lab.lab_keys test                     # só GET
 ```
 
 ## Endereços do lab
@@ -124,7 +124,7 @@ O prompt do agente descreve o ambiente em que ele roda: sistema operacional, usu
 
 ## Limitações
 
-- **Tela** (`core/desktop.py`): `mss` e `pyautogui` dependem do X11. Numa sessão Wayland, a ferramenta responde "indisponível" em vez de capturar a tela errada.
-- **Ferramentas revisadas** (`core/reviewed_tools.py`): no Linux usam `ip neigh`, `systemctl`, `journalctl` e o socket do Docker, e dependem das permissões do usuário.
+- **Tela** (`core/media/desktop.py`): `mss` e `pyautogui` dependem do X11. Numa sessão Wayland, a ferramenta responde "indisponível" em vez de capturar a tela errada.
+- **Ferramentas revisadas** (`core/toolbox/reviewed_tools.py`): no Linux usam `ip neigh`, `systemctl`, `journalctl` e o socket do Docker, e dependem das permissões do usuário.
 - **Interface web:** a API escuta só em loopback. Expor a API para um painel em outra máquina exige um proxy reverso com HTTPS e autenticação, e é uma decisão de implantação.
 - O `requirements/lock.txt` marca com `sys_platform == "linux"` os pacotes só do Linux (`SecretStorage`, `jeepney`, `cryptography`, `cffi`, `pycparser`, `python3-xlib`).

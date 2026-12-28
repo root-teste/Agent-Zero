@@ -12,14 +12,8 @@ from fastapi.testclient import TestClient
 
 from core.main import app
 from core.config import settings
-from core.device_connectors import (
-    DeviceInfo, DeviceType, DeviceCapability, DeviceStatus,
-    MockSensorConnector, device_registry
-)
-from core.uncensored_ai import (
-    UncensoredRequest, UncensoredResponse, SafetyLevel,
-    uncensored_ai, local_executor
-)
+from core.integrations.device_connectors import DeviceInfo, DeviceType, DeviceCapability, DeviceStatus, MockSensorConnector, device_registry
+from core.llm.uncensored_ai import UncensoredRequest, UncensoredResponse, SafetyLevel, uncensored_ai, local_executor
 
 
 @pytest.fixture

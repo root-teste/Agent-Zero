@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.orm import Session
-from .. import objectives, inference_metrics
+from ..session import objectives
+from ..llm import inference_metrics
 from ..database import get_db
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 from ..logging_config import audit
 
 router = APIRouter()

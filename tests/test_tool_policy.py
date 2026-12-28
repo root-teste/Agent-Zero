@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 import pytest
 
-from core import tools, private_connections
+from core.toolbox import tools
+from core.guard import private_connections
 
 
 @pytest.mark.parametrize("tool_id,effect", [("pentest.scan", "active_network"),
@@ -22,7 +23,7 @@ def test_active_and_communication_tools_cannot_run_as_reads(client, monkeypatch,
 
 
 def test_direct_backup_route_cannot_bypass_approval(client):
-    with patch("core.backup.create_backup", side_effect=AssertionError("No write")):
+    with patch("core.ops.backup.create_backup", side_effect=AssertionError("No write")):
         assert client.post("/tools/backup.create/run", json={}).status_code == 403
         assert client.post("/tools/plan", json={"tools": ["backup.create"]}).json()["status"] == "needs_capability"
 
@@ -39,7 +40,7 @@ def test_parameterized_tool_has_honest_schema_and_validates_before_execution(cli
 
 
 def test_integration_sources_have_no_literal_credentials():
-    for name in ("comm_tools.py", "homelab_tools.py"):
+    for name in ("integrations/comm_tools.py", "lab/homelab_tools.py"):
         tree = ast.parse((Path(__file__).resolve().parents[1] / "core" / name).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Dict):
@@ -51,7 +52,7 @@ def test_integration_sources_have_no_literal_credentials():
 
 
 def test_missing_vault_credential_fails_closed(monkeypatch):
-    from core.integration_secrets import secret_value
+    from core.guard.integration_secrets import secret_value
     monkeypatch.setattr(private_connections, "load", lambda name: {})
     with pytest.raises(private_connections.ConnectionUnavailable):
         secret_value("synthetic")

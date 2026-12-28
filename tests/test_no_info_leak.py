@@ -9,7 +9,9 @@ import pytest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from core.main import app
-from core import local_model, memory, wazuh
+from core.llm import local_model
+from core.brain import memory
+from core.recon import wazuh
 from core.config import settings
 
 
@@ -44,7 +46,7 @@ class TestChatErrorMessages:
 
     def test_model_unavailable_does_not_leak_details(self, client):
         cid = client.post("/chat/conversations", json={"title": "t"}).json()["id"]
-        with patch("core.local_model.chat", side_effect=local_model.ModelUnavailable(
+        with patch("core.llm.local_model.chat", side_effect=local_model.ModelUnavailable(
                 "Internal path C:\\secret\\model\\weights.bin failed")):
             response = client.post(f"/chat/conversations/{cid}/messages", json={"content": "hello"})
         assert response.status_code == 503
@@ -55,7 +57,7 @@ class TestChatErrorMessages:
 
     def test_memory_unavailable_does_not_leak_paths(self, client):
         cid = client.post("/chat/conversations", json={"title": "t"}).json()["id"]
-        with patch("core.memory.search", side_effect=memory.MemoryUnavailable(
+        with patch("core.brain.memory.search", side_effect=memory.MemoryUnavailable(
                 "Index at /home/user/secret/90-Config/memoria.sqlite corrupt")):
             response = client.post(
                 f"/chat/conversations/{cid}/messages",
@@ -67,7 +69,7 @@ class TestChatErrorMessages:
 
     def test_wazuh_unavailable_does_not_leak_details(self, client):
         cid = client.post("/chat/conversations", json={"title": "t"}).json()["id"]
-        with patch("core.wazuh.snapshot", side_effect=wazuh.WazuhUnavailable(
+        with patch("core.recon.wazuh.snapshot", side_effect=wazuh.WazuhUnavailable(
                 "SSH to reader@10.20.50.2 failed: Connection refused on port 22")):
             response = client.post(
                 f"/chat/conversations/{cid}/messages",
@@ -84,7 +86,7 @@ class TestMemorySearchErrors:
     """Verify memory search error responses are safe."""
 
     def test_memory_search_does_not_leak_paths(self, client):
-        with patch("core.memory.search", side_effect=memory.MemoryUnavailable(
+        with patch("core.brain.memory.search", side_effect=memory.MemoryUnavailable(
                 "Cannot open /secret/brain/90-Config/memoria.sqlite")):
             response = client.post("/memory/search", json={"query": "test"})
         assert response.status_code == 503
@@ -102,7 +104,7 @@ class TestToolsErrors:
         monkeypatch.setattr(settings, "WAZUH_SSH_TARGET", "reader@10.20.50.2")
         monkeypatch.setattr(settings, "WAZUH_VM_ID", "123")
         monkeypatch.setattr(settings, "WAZUH_CONTAINER", "wazuh.manager")
-        with patch("core.wazuh.query", side_effect=wazuh.WazuhUnavailable(
+        with patch("core.recon.wazuh.query", side_effect=wazuh.WazuhUnavailable(
                 "Internal SSH error: ssh -o ConnectTimeout=8 reader@10.0.0.1")):
             response = client.post("/tools/wazuh.status/run", json={})
         assert response.status_code == 200

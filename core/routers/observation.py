@@ -3,9 +3,10 @@ from typing import Literal
 from threading import Lock
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field, ConfigDict, ValidationError
-from .. import observation, local_model
+from ..media import observation
+from ..llm import local_model
 from ..config import settings
-from ..rate_limiter import require_chat_rate
+from ..guard.rate_limiter import require_chat_rate
 from .chat import generation_lock
 
 router = APIRouter(prefix="/observation")

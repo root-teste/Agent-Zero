@@ -3,7 +3,10 @@ from unittest.mock import patch
 
 import pytest
 
-from core import service_monitors as monitors, private_connections, tools, wazuh_api
+from core.lab import service_monitors as monitors
+from core.guard import private_connections
+from core.toolbox import tools
+from core.recon import wazuh_api
 
 
 @pytest.fixture
@@ -129,7 +132,7 @@ def test_wazuh_tls_error_is_not_misreported_as_bad_credentials(monkeypatch):
 
 
 def test_certificate_metadata_accepts_utf8_pem_comments_but_not_private_keys(monkeypatch, tmp_path):
-    from core import reviewed_tools
+    from core.toolbox import reviewed_tools
     from core.config import settings
     path = tmp_path / "ca.pem"
     path.write_text("# Certificado público\n-----BEGIN CERTIFICATE-----\nsynthetic\n", encoding="utf-8")

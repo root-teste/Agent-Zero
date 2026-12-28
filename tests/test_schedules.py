@@ -1,7 +1,10 @@
 """Agendamentos do agente: aprovação, execução uma vez por ocorrência, pausa, falhas e reinício."""
 import pytest
 
-from core import agent_schedules, local_model, models, tools
+from core.session import agent_schedules
+from core.llm import local_model
+from core import models
+from core.toolbox import tools
 from core.clock import utc_now
 from core.database import SessionLocal
 

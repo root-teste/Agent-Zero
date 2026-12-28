@@ -1,5 +1,6 @@
 import pytest
-from core import speech_language, speech, http_client
+from core.media import speech_language, speech
+from core.integrations import http_client
 from pathlib import Path
 from test_speech import sample_wav
 

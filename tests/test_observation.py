@@ -3,7 +3,8 @@ import io
 import wave
 import pytest
 from PIL import Image
-from core import observation, local_model
+from core.media import observation
+from core.llm import local_model
 from core.config import settings
 
 

@@ -1,7 +1,9 @@
 import json
 from unittest.mock import patch
 
-from core import delegation, local_model, models
+from core.session import delegation
+from core.llm import local_model
+from core import models
 from core.database import SessionLocal
 from tests.test_objectives_and_metrics import conversation, turn
 from tests.test_agent_loop import scripted
@@ -9,13 +11,13 @@ from tests.test_agent_loop import scripted
 
 def test_waiting_goal_survives_reconcile_and_requires_explicit_resume(client, monkeypatch):
     cid = conversation(client)
-    with patch("core.local_model.chat", side_effect=local_model.ModelUnavailable("private-marker")), \
-         patch("core.public_agent.send", side_effect=AssertionError("No external fallback")):
+    with patch("core.llm.local_model.chat", side_effect=local_model.ModelUnavailable("private-marker")), \
+         patch("core.session.public_agent.send", side_effect=AssertionError("No external fallback")):
         failed = turn(client, cid)
     assert failed.status_code == 503 and "private-marker" not in failed.text
     oid = failed.json()["detail"]["objective_id"]
     with SessionLocal() as db:
-        from core import objectives
+        from core.session import objectives
         assert objectives.reconcile(db) == 0
     detail = client.get(f"/objectives/{oid}").json()
     assert detail["status"] == "waiting_local_model"
@@ -49,7 +51,7 @@ def test_paperclip_preview_is_stable_public_and_never_sent(client):
     client.post("/objectives", json={"conversation_id": cid, "goal": "private-marker", "criterion": "private criterion"})
     item = client.post("/delegations", json={"topic": "queue_design"}).json()
     with patch("requests.Session", side_effect=AssertionError("No network")), \
-         patch("core.memory.search", side_effect=AssertionError("No private context")):
+         patch("core.brain.memory.search", side_effect=AssertionError("No private context")):
         first = client.post("/orchestration/paperclip/preview", json={"delegation_id": item["id"]}).json()
         second = client.post("/orchestration/paperclip/preview", json={"delegation_id": item["id"]}).json()
     assert first == second and first["sent"] is False and first["connected"] is False

@@ -1,6 +1,7 @@
 import base64
 import sqlite3
-from core import sqlite_lab, database, models
+from core.ops import sqlite_lab
+from core import database, models
 
 
 def sample(tmp_path, extra=""):
@@ -60,7 +61,7 @@ def test_changed_working_copy_rejects_repair(client, tmp_path):
 
 
 def test_backup_restore_catalogue_only_and_integrity(client):
-    from core import backup
+    from core.ops import backup
     created = backup.create_backup()
     assert created["status"] == "ok"
     result = client.post("/integrations/sqlite/restore-copy", json={"backup_id": created["backup_id"], "consent": True})

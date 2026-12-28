@@ -2,7 +2,8 @@
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from core import database, knowledge, migrations, models
+from core import database, migrations, models
+from core.brain import knowledge
 
 
 def test_sqlite_connections_use_safe_pragmas():

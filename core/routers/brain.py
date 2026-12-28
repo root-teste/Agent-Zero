@@ -1,9 +1,9 @@
 """Rotas somente de leitura para o segundo cérebro."""
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from .. import brain_notes
+from ..brain import brain_notes
 from ..logging_config import audit
-from ..rate_limiter import require_general_rate
+from ..guard.rate_limiter import require_general_rate
 
 router = APIRouter(prefix="/brain", tags=["brain"])
 

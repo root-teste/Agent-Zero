@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from core import osint, session_agent, web_search
+from core.recon import osint, web_search
+from core.session import session_agent
 
 
 def row(url, title="T", content="resumo", **extra):

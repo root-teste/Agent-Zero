@@ -4,9 +4,13 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from core import (backup, brain_notes, homelab_tools, network_memory, node_ssh,
-                  observation, rate_limiter, security_tools, tools,
-                  transcribe_tools, wazuh)
+from core.ops import backup
+from core.brain import brain_notes
+from core.lab import homelab_tools, network_memory, node_ssh
+from core.media import observation, transcribe_tools
+from core.guard import rate_limiter
+from core.recon import security_tools, wazuh
+from core.toolbox import tools
 from core.config import settings
 
 

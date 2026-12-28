@@ -6,8 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from core import command_policy as cp
-from core import database, knowledge, migrations, models, node_hub, node_router, nodes, session_agent
+from core.guard import command_policy as cp
+from core import database, migrations, models, node_hub
+from core.brain import knowledge
+from core.lab import node_router, nodes
+from core.session import session_agent
 
 
 @pytest.fixture
@@ -254,7 +257,7 @@ def test_session_rejects_bad_args_and_unknown_tool(db, monkeypatch):
 
 
 def test_net_client_blocks_public_destinations(monkeypatch):
-    from core import net_client
+    from core.integrations import net_client
     monkeypatch.setattr(net_client.socket, "getaddrinfo",
                         lambda host, port: [(None, None, None, None, ("8.8.8.8", port))])
     with pytest.raises(net_client.Blocked):
@@ -271,13 +274,13 @@ def test_net_client_blocks_public_destinations(monkeypatch):
 # Delegação (Paperclip -> agente local, sem humano)
 # ---------------------------------------------------------------------------
 def _scripted(monkeypatch, replies):
-    from core import local_model
+    from core.llm import local_model
     it = iter(replies)
     monkeypatch.setattr(local_model, "chat", lambda *a, **k: (next(it), "fake-local"))
 
 
 def test_delegate_runs_reads_and_blocks_changes(db, monkeypatch):
-    from core import delegate
+    from core.session import delegate
     calls = []
     tools = delegate._tools()
     tools["node.exec"].handler = lambda s, a: calls.append(a.argv) or {"stdout": "disco 40%"}
@@ -295,7 +298,7 @@ def test_delegate_runs_reads_and_blocks_changes(db, monkeypatch):
 
 
 def test_delegate_excludes_screen_input_and_paperclip_writes():
-    from core import delegate
+    from core.session import delegate
     names = set(delegate._tools())
     assert not any(n.startswith(("input.", "screen.", "paperclip.")) for n in names)
     assert "node.bootstrap" not in names and "memory.remember" not in names
@@ -303,7 +306,8 @@ def test_delegate_excludes_screen_input_and_paperclip_writes():
 
 
 def test_delegate_private_publishes_and_hides_answer(db, monkeypatch):
-    from core import delegate, paperclip_client
+    from core.session import delegate
+    from core.integrations import paperclip_client
     posted = {}
     monkeypatch.setattr(paperclip_client, "comment", lambda issue, body: posted.update(issue=issue, body=body))
     _scripted(monkeypatch, [json.dumps({"answer": "O host 10.20.0.50 está com a porta 22 aberta."})])
@@ -313,7 +317,8 @@ def test_delegate_private_publishes_and_hides_answer(db, monkeypatch):
 
 
 def test_delegate_validations_and_model_down(db, monkeypatch):
-    from core import delegate, local_model
+    from core.session import delegate
+    from core.llm import local_model
     assert not delegate.run("")["ok"]
     assert not delegate.run("x" * 5000)["ok"]
     assert not delegate.run("tarefa", private=True)["ok"]
@@ -326,7 +331,7 @@ def test_delegate_validations_and_model_down(db, monkeypatch):
 
 
 def test_delegate_answer_is_capped_and_redacted(db, monkeypatch):
-    from core import delegate
+    from core.session import delegate
     _scripted(monkeypatch, [json.dumps({"answer": "password=SuperSecreta123 " + "a" * 5000})])
     out = delegate.run("tarefa")
     assert out["truncated"] and len(out["answer"]) <= delegate.MAX_ANSWER_CHARS
@@ -335,7 +340,7 @@ def test_delegate_answer_is_capped_and_redacted(db, monkeypatch):
 
 def test_delegate_async_job_pending_then_result(db, monkeypatch):
     import threading
-    from core import delegate
+    from core.session import delegate
     gate = threading.Event()
     monkeypatch.setattr(delegate, "run", lambda *a: (gate.wait(5), {"ok": True, "answer": "pronto"})[1])
     job = delegate.submit("tarefa")
@@ -368,7 +373,7 @@ def test_parse_tool_call_embedded_in_answer():
 
 
 def test_file_tools_roots_and_secrets(tmp_path, monkeypatch):
-    from core import file_tools
+    from core.toolbox import file_tools
     root = tmp_path / "proj"
     (root / "docs").mkdir(parents=True)
     (root / "docs" / "a.md").write_text("Proxmox roda no 10.20.0.103. " * 20, encoding="utf-8")
@@ -386,7 +391,7 @@ def test_file_tools_roots_and_secrets(tmp_path, monkeypatch):
 
 
 def test_file_learn_saves_items_with_cost(db, tmp_path, monkeypatch):
-    from core import file_tools
+    from core.toolbox import file_tools
     root = tmp_path / "proj"
     root.mkdir()
     (root / "infra.md").write_text("O Proxmox roda no 10.20.0.103 e hospeda as VMs. " * 10, encoding="utf-8")
@@ -400,7 +405,7 @@ def test_file_learn_saves_items_with_cost(db, tmp_path, monkeypatch):
 
 
 def test_file_learn_reports_progress(db, tmp_path, monkeypatch):
-    from core import file_tools
+    from core.toolbox import file_tools
     root = tmp_path / "proj"
     (root / "docs").mkdir(parents=True)
     (root / "docs" / "rede.md").write_text("O AdGuard roda no 10.20.0.90 na porta 3000. " * 10, encoding="utf-8")
@@ -418,7 +423,7 @@ def test_file_learn_reports_progress(db, tmp_path, monkeypatch):
 # Aprovação por sessão, laço de repetição, timeouts de comandos lentos
 # ---------------------------------------------------------------------------
 def _exec_session(monkeypatch, replies, confirm, **kwargs):
-    from core import local_model
+    from core.llm import local_model
     it = iter(replies)
     monkeypatch.setattr(local_model, "chat", lambda *a, **k: (next(it), "fake-local"))
     ran, events = [], []
@@ -479,14 +484,14 @@ def test_slow_programs_get_a_longer_timeout():
 # Ferramentas de lab (saúde/auditoria/logs), sondas de rede, busca e memória
 # ---------------------------------------------------------------------------
 def test_lab_bundles_are_fixed_and_never_destructive():
-    from core import lab_tools
+    from core.lab import lab_tools
     for argv in list(lab_tools.HEALTH.values()) + list(lab_tools.AUDIT.values()):
         assert isinstance(argv, list) and cp.classify(argv, "linux") in (cp.READ, cp.CHANGE)
         assert not any(c in " ".join(argv) for c in (";", "&&", "`", "$("))
 
 
 def _fake_lab(monkeypatch, outputs):
-    from core import lab_tools
+    from core.lab import lab_tools
 
     def run(host, argv, timeout=30):
         for key, table in (("HEALTH", lab_tools.HEALTH), ("AUDIT", lab_tools.AUDIT)):
@@ -517,7 +522,7 @@ def test_node_health_interprets_and_raises_alerts(monkeypatch):
 
 
 def test_node_health_reports_unreachable(monkeypatch):
-    from core import lab_tools
+    from core.lab import lab_tools
     monkeypatch.setattr(lab_tools, "_run", lambda *a, **k: {"ok": False, "risk": "read",
                                                             "route": {"route": "unreachable", "why": "sem rota"}})
     assert lab_tools.health("fantasma") == {"host": "fantasma", "reachable": False, "why": "sem rota"}
@@ -546,7 +551,7 @@ def test_node_logs_validates_source(monkeypatch):
 
 
 def test_net_probe_only_private_targets(db, monkeypatch):
-    from core import net_probe
+    from core.lab import net_probe
     for bad in ("8.8.8.8", "1.1.1.1", "a b", "x;y"):
         with pytest.raises(net_probe.ProbeBlocked):
             net_probe.check(bad, [22])
@@ -556,7 +561,7 @@ def test_net_probe_only_private_targets(db, monkeypatch):
 
 
 def test_files_search_finds_lines_and_skips_secrets(tmp_path, monkeypatch):
-    from core import file_tools
+    from core.toolbox import file_tools
     root = tmp_path / "proj"
     root.mkdir()
     (root / "a.md").write_text("linha um\nO Grafana roda na porta 3000\n", encoding="utf-8")
@@ -577,7 +582,7 @@ def test_memory_list_and_forget(db):
 
 
 def test_new_tools_registered_and_delegate_scope():
-    from core import delegate
+    from core.session import delegate
     names = set(session_agent.build_tools())
     assert {"node.health", "node.audit", "node.logs", "lab.sweep", "net.check", "net.tls", "net.dns",
             "files.search", "memory.list", "memory.forget"} <= names
@@ -591,7 +596,7 @@ def test_new_tools_registered_and_delegate_scope():
 # Configuração do modelo, seleção de ferramentas, modo nativo, origem da memória
 # ---------------------------------------------------------------------------
 def test_model_payload_uses_configured_context_and_deterministic_tool_options():
-    from core import local_model
+    from core.llm import local_model
     from core.config import settings
     with local_model.reasoning_mode(False):
         body = local_model._payload([{"role": "user", "content": "x"}], "qwen3.5:9b", False, True)
@@ -602,7 +607,7 @@ def test_model_payload_uses_configured_context_and_deterministic_tool_options():
 
 
 def test_memory_extraction_runs_without_reasoning(monkeypatch):
-    from core import local_model
+    from core.llm import local_model
     seen = {}
 
     def fake(messages, model=None, json_mode=False):
@@ -634,7 +639,7 @@ def test_tool_routing_shows_topic_tools_and_keeps_everything_callable():
 
 
 def test_native_tool_mode_runs_tool_and_answers(db, monkeypatch):
-    from core import local_model
+    from core.llm import local_model
     sent = []
     replies = iter([
         {"role": "assistant", "content": "", "tool_calls": [
@@ -661,7 +666,7 @@ def test_native_tool_mode_runs_tool_and_answers(db, monkeypatch):
 
 
 def test_native_mode_feedback_after_invalid_args_is_a_tool_message(db, monkeypatch):
-    from core import local_model
+    from core.llm import local_model
     sent = []
     replies = iter([
         {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "node.exec", "arguments": {}}}]},
@@ -702,7 +707,7 @@ def test_audit_reports_real_process_per_port(monkeypatch):
 
 
 def test_eval_cases_are_well_formed():
-    from core import agent_eval
+    from core.session import agent_eval
     assert len(agent_eval.CASES) == 24 and len({c.id for c in agent_eval.CASES}) == 24
     tools = set(session_agent.build_tools())
     for case in agent_eval.CASES:

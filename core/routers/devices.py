@@ -3,11 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from typing import Optional
 
-from ..device_connectors import (
-    device_registry, DeviceInfo, DeviceType, DeviceCapability,
-    DeviceStatus, DeviceConnector, MockSensorConnector
-)
-from ..security import get_api_key
+from ..integrations.device_connectors import device_registry, DeviceInfo, DeviceType, DeviceCapability, DeviceStatus, DeviceConnector, MockSensorConnector
+from ..guard.security import get_api_key
 from ..logging_config import audit
 
 router = APIRouter(prefix="/devices", tags=["devices"], dependencies=[Depends(get_api_key)])
