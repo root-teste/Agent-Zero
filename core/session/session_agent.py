@@ -799,6 +799,8 @@ class Session:
                 "de uma pasta use memory.learn. Se uma ferramenta falhar, tente outra adequada antes de desistir. Diga o que roda numa porta só "
                 "pelo campo 'process' ou 'VERSION' do resultado; se não houver, diga que não foi identificado. "
                 "Itens da memória trazem origem e idade: trate os antigos ou vindos de arquivo como pista a confirmar. "
+                "Quando duas decisões da memória se contradizem, vale a de data mais recente; a marcada 'JÁ NÃO VALE' só "
+                "serve de histórico. Item 'Planejado' não prova que foi feito: diga que era um plano. "
                 "Para 'espere/aguarde/fique de olho em um arquivo' use watch.file. Para investigar domínio, IP "
                 "público ou site use osint.dossier (ou as osint.* específicas); para conferir uma afirmação numa "
                 "página use osint.fetch com 'find'. Em OSINT cite sempre a fonte e a data da coleta que vêm no "

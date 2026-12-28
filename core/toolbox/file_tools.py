@@ -10,7 +10,7 @@ import fnmatch
 import os
 from pathlib import Path, PureWindowsPath
 
-from ..brain import brain_study, knowledge
+from ..brain import brain_study, decisions, knowledge
 from ..guard import command_policy
 from ..llm import local_model
 from ..config import settings
@@ -166,13 +166,17 @@ def learn(db, path: str, skip: int = 0, progress=None) -> dict:
         if date:
             source["date"] = date
         raw_chars += len(body)
-        parts = len(range(0, min(len(body), LEARN_CHUNK * LEARN_MAX_CHUNKS), LEARN_CHUNK))
-        say(f"[{index}/{len(batch)}] lendo {where} ({len(body) // 1000 or 1} mil caracteres, {parts} parte(s))")
         # Pedaços pequenos: o modelo local estoura o limite de geração com textos longos.
+        chunks = brain_study.chunks(body, LEARN_CHUNK)
+        parts = min(len(chunks), LEARN_MAX_CHUNKS)
+        say(f"[{index}/{len(batch)}] lendo {where} ({len(body) // 1000 or 1} mil caracteres, {parts} parte(s))")
+        # Transcrições e outras pastas rebaixadas têm muitos "decidimos" que não são decisões do operador.
+        decided = decisions.find(where, body) if in_vault and not low else []
+        steps = brain_study.pending_steps(body)
         items, failed = [], 0
-        for start in range(0, min(len(body), LEARN_CHUNK * LEARN_MAX_CHUNKS), LEARN_CHUNK):
+        for chunk in chunks[:LEARN_MAX_CHUNKS]:
             try:
-                data = knowledge._extract(f"Arquivo: {f.name}\n\n{body[start:start + LEARN_CHUNK]}")
+                data = knowledge._extract(f"Arquivo: {f.name}\n\n{chunk}")
                 items.extend(data.get("items", []))
             except local_model.ModelUnavailable:
                 failed += 1
@@ -181,6 +185,10 @@ def learn(db, path: str, skip: int = 0, progress=None) -> dict:
             raw_tags = [t for t in (item.get("tags") or []) if isinstance(t, str)][:5] + [f.stem[:30]]
             body_text = str(item.get("text", ""))
             importance = item.get("importance", 3)
+            if any(decisions.restates(body_text, d.body) for d in decided):
+                continue      # a decisão entra abaixo, inteira e com data
+            if item.get("status") == "planned" or any(decisions.restates(body_text, s) for s in steps):
+                body_text = knowledge.as_planned(body_text)
             if in_vault:
                 raw_tags = brain_study.normalize_tags(raw_tags)
                 body_text = brain_study.dated(brain_study.scrub(body_text), date)
@@ -194,12 +202,21 @@ def learn(db, path: str, skip: int = 0, progress=None) -> dict:
                 kept_chars += r["chars"]
             elif r.get("reason") == "já estava guardado":
                 dup += 1
+        # Depois dos itens do modelo, para também marcar os que descrevem uma decisão antiga.
+        outcome = decisions.learn(db, where, decided, source, brain_study.normalize_tags([f.stem[:30]]), say)
+        saved += outcome["saved"]
+        n += outcome["saved"]
         say(f"[{index}/{len(batch)}] {where}: {n} itens guardados"
             + (f", {failed} parte(s) falharam" if failed else ""))
         entry = {"file": where, "items": n}
         if failed:
             entry["chunks_failed"] = failed
-        if len(body) > LEARN_CHUNK * LEARN_MAX_CHUNKS:
+        if decided:
+            entry["decisions"] = len(decided)
+            entry["superseded"] = len(outcome["superseded"])
+        if outcome["unchecked"]:
+            entry["decisions_unchecked"] = outcome["unchecked"]
+        if len(chunks) > LEARN_MAX_CHUNKS:
             entry["truncated"] = True
         done.append(entry)
     remaining = max(0, len(files) - skip - len(batch))
