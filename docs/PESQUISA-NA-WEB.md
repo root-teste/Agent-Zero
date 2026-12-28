@@ -4,11 +4,17 @@ O agente ganha duas ferramentas quando `SEARXNG_URL` está no `.env`. Sem ela, n
 
 | ferramenta | o que faz |
 |---|---|
-| `osint.search` | pesquisa um assunto e devolve título, endereço, resumo e data das páginas (`period`: `day`, `month`, `year`) |
+| `osint.search` | pesquisa um assunto e devolve título, endereço, resumo e data das páginas (`period`: `day`, `month`, `year`; `news`: só notícias) |
 | `osint.verify` | pesquisa uma afirmação, lê até 4 sites diferentes e devolve os trechos que tratam dela, com o endereço |
 
 `osint.verify` não dá veredito. O modelo compara os trechos e responde. Com um só site, o resultado avisa para não dar o
 fato como confirmado. Vários sites podem repetir a mesma origem, e o programa não detecta isso.
+
+Quando a pergunta fala em notícias ou manchetes, `osint.search` usa os buscadores de notícias, no último mês se não houver
+período nem ano na consulta, e lê as 4 primeiras páginas para o modelo não depender só da manchete. Se não vier nada, tenta
+sem limite de data e depois a busca comum, com aviso. Notícias sem relação com a pergunta são descartadas, e
+a data vem do buscador, da página ou do endereço, quando existe. Se o modelo responder sem nenhum endereço, o agente acrescenta
+no fim os endereços que a pesquisa trouxe.
 
 ## Instalar o SearXNG
 Numa máquina do lab com Docker, na pasta `deploy/searxng`:

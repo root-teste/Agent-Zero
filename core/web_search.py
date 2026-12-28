@@ -24,7 +24,16 @@ from . import command_policy, osint
 MAX_BODY = 2_000_000
 READ_DEADLINE = 45                   # segundos para ler todas as páginas de uma conferência
 MAX_SOURCES = 5
+NEWS_READ = 4
 PASSAGE_CHARS = 420
+_ACRONYM_IA = re.compile(r"\bIA\b")           # só em maiúsculas: "ia" também é verbo
+_NEWS_FILLER = {"noticia", "noticias", "manchete", "manchetes", "news", "headlines", "recente", "recentes", "ultima",
+                "ultimas", "ultimo", "ultimos", "hoje", "semana", "novidades", "atual", "atuais"}
+_DATE_IN_PAGE = re.compile(r"(?:article:published_time[\"'][^>]{0,80}?content=|\"datePublished\"\s*:\s*)[\"']"
+                           r"(\d{4}-\d{2}-\d{2})")
+_DATE_IN_URL = re.compile(r"/(20\d{2})/(\d{2})/(\d{2})/")
+_YEAR = re.compile(r"\b(19|20)\d{2}\b")
+_NEWS = re.compile(r"\b(noticias|manchetes|news|headlines)\b")
 PERIODS = ("day", "month", "year")
 _IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
@@ -98,15 +107,35 @@ def site_of(url: str) -> str:
     return ".".join(labels[-keep:])
 
 
-def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8) -> dict:
-    """Páginas encontradas para a consulta: título, endereço, resumo do buscador e data, quando houver."""
+def wants_news(text: str) -> bool:
+    return bool(_NEWS.search(_fold(text or "")))
+
+
+def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8, news: bool = False) -> dict:
+    """Páginas encontradas para a consulta: título, endereço, resumo do buscador e data, quando houver.
+
+    Com `news`, ou quando a consulta pede notícias, usa os buscadores de notícias, no último mês se não houver
+    período nem ano na consulta. Se não vier nada, tenta sem o limite de data e depois a busca comum, com aviso.
+    """
     q = _clean_query(query)
     params = {"q": q, "language": lang if re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?|all", lang or "") else "pt-BR"}
     if period:
         if period not in PERIODS:
             raise osint.OsintError("Período inválido (day, month ou year).")
         params["time_range"] = period
-    data = _searxng(params)
+    attempts = [params]
+    if news or wants_news(q):
+        # os buscadores de notícias leem "IA" como sigla qualquer
+        attempts.insert(0, {**params, "q": _ACRONYM_IA.sub("inteligência artificial", q), "categories": "news"})
+        if not period and not _YEAR.search(q):        # sem data pedida, notícia é a do último mês
+            attempts.insert(0, {**attempts[0], "time_range": "month"})
+    news_failed: list = []
+    for sent in attempts:
+        data = _searxng(sent)
+        if data.get("results") or sent is params:
+            break
+        news_failed += data.get("unresponsive_engines") or []
+    kind = "notícias" if "categories" in sent else "páginas"
     results, seen = [], set()
     for row in data.get("results") or []:
         url = str(row.get("url") or "")
@@ -120,10 +149,14 @@ def search(query: str, period: str = "", lang: str = "pt-BR", limit: int = 8) ->
         results.append(item)
         if len(results) >= max(1, min(limit, 15)):
             break
-    failed = [str(e[0]) for e in data.get("unresponsive_engines") or [] if e]
-    out = {"query": q, "results": results, "engines_failed": failed[:8],
+    failed = list(dict.fromkeys(str(e[0]) for e in news_failed + list(data.get("unresponsive_engines") or []) if e))
+    out = {"query": q, "kind": kind, "results": results, "engines_failed": failed[:8],
            "note": "resumos do buscador servem para escolher páginas; confirme lendo a fonte",
            **osint._evidence("SearXNG do lab", "")}
+    if sent.get("time_range"):
+        out["period"] = sent["time_range"]
+    if len(attempts) > 1 and kind == "páginas":
+        out["note"] = "os buscadores de notícias não trouxeram nada; estas são páginas comuns. " + out["note"]
     if not results:
         out["note"] = ("os buscadores falharam; isso não quer dizer que o assunto não existe" if failed
                        else "nenhum resultado para esta consulta")
@@ -135,6 +168,7 @@ def _fold(text: str) -> str:
 
 
 def keywords(text: str) -> list[str]:
+    text = _ACRONYM_IA.sub("inteligência artificial", text)
     words = re.findall(r"\w+", _fold(text))
     return list(dict.fromkeys(w for w in words if w not in _STOPWORDS and (len(w) > 2 or w.isdigit())))
 
@@ -161,15 +195,81 @@ def passages(text: str, terms: list[str], limit: int = 2) -> list[str]:
     return [chunk for _, _, chunk in sorted(best, key=lambda item: item[1])]
 
 
+def _published(body: bytes, url: str) -> str:
+    """Data de publicação declarada pela página ou, na falta dela, a que está no endereço."""
+    found = _DATE_IN_PAGE.search(body.decode("utf-8", errors="replace"))
+    if found:
+        return found.group(1)
+    found = _DATE_IN_URL.search(url)
+    return "-".join(found.groups()) if found else ""
+
+
+def _about(items: list[dict], query: str) -> list[dict]:
+    """Só os resultados cujo título ou resumo trata da consulta; os buscadores de notícias misturam assuntos."""
+    terms = [t for t in keywords(query) if t not in _NEWS_FILLER]
+    needed = min(2, len(terms))
+    return [i for i in items if sum(t in keywords(f"{i['title']} {i['snippet']}") for t in terms) >= needed]
+
+
 def _read(item: dict, terms: list[str]) -> dict:
-    r, _, title, text = osint.read_page(item["url"])
+    r, body, title, text = osint.read_page(item["url"])
     if r.status_code >= 400:
         raise osint.OsintError(f"a página respondeu {r.status_code}")
-    found = [command_policy.redact(p, PASSAGE_CHARS) for p in passages(text, terms)]
+    found = [command_policy.redact(p, PASSAGE_CHARS) for p in passages(text, terms or keywords(item["title"]))]
     out = {"site": site_of(r.url), "title": (title or item["title"])[:160], "url": r.url[:500], "passages": found,
            "fetched_at": osint._now()}
-    if item.get("published"):
-        out["published"] = item["published"]
+    published = item.get("published") or _published(body, r.url)
+    if published:
+        out["published"] = published
+    return out
+
+
+def _read_all(items: list[dict], terms: list[str]) -> tuple[list[tuple[dict, dict]], list[dict]]:
+    """Lê as páginas ao mesmo tempo, com prazo: [(resultado da busca, página lida)] e as que falharam."""
+    done, failed = [], []
+    if not items:
+        return done, failed
+    pool = ThreadPoolExecutor(max_workers=len(items))
+    try:
+        jobs = [(item, pool.submit(_read, item, terms)) for item in items]
+        wait([job for _, job in jobs], timeout=READ_DEADLINE)
+        for item, job in jobs:
+            if not job.done():
+                failed.append({"url": item["url"], "why": "demorou demais"})
+                continue
+            try:
+                done.append((item, job.result()))
+            except osint.OsintError as exc:
+                failed.append({"url": item["url"], "why": str(exc)[:120]})
+            except Exception as exc:  # noqa: BLE001 — uma página ruim não derruba as outras
+                failed.append({"url": item["url"], "why": type(exc).__name__})
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return done, failed
+
+
+def search_and_read(query: str, period: str = "", news: bool = False, progress=None) -> dict:
+    """`search` para o agente: em notícias, também lê as primeiras páginas, porque só a manchete engana."""
+    out = search(query, period, limit=15, news=news)
+    if out["kind"] != "notícias" or not out["results"]:
+        out["results"] = out["results"][:8]
+        return out
+    about = _about(out["results"], query)
+    out["results"] = (about or out["results"])[:5]
+    if progress:
+        progress("lendo as primeiras notícias…")
+    for item, page in _read_all(out["results"][:NEWS_READ], [])[0]:     # sem termos: usa os do título de cada notícia
+        if page.get("published"):
+            item["published"] = page["published"]
+        if page["passages"]:
+            item["passages"] = page["passages"]
+            del item["snippet"]               # o resultado inteiro precisa caber no limite do modelo
+    out["note"] = ("'passages' é o texto lido na página: baseie-se nele. Nas notícias sem 'passages', só o resumo do "
+                   "buscador foi visto: diga isso e não afirme mais do que ele diz. Cite endereço e data; sem 'published', "
+                   "diga que a data não foi informada")
+    if not about:
+        out["note"] = "nenhuma notícia parece tratar do assunto: confira antes de usar. " + out["note"]
+    out["results"] = out.pop("results")          # por último: se algo for cortado, não é o aviso
     return out
 
 
@@ -190,24 +290,8 @@ def verify(claim: str, query: str = "", sources: int = 4, period: str = "", prog
             candidates.append(item)
     candidates = candidates[:wanted + 2]          # duas de reserva para páginas que não abrem
     say(f"lendo {len(candidates)} páginas…")
-    pages, failed = [], []
-    if candidates:
-        pool = ThreadPoolExecutor(max_workers=len(candidates))
-        try:
-            jobs = [(item, pool.submit(_read, item, terms)) for item in candidates]
-            wait([job for _, job in jobs], timeout=READ_DEADLINE)
-            for item, job in jobs:
-                if not job.done():
-                    failed.append({"url": item["url"], "why": "demorou demais"})
-                    continue
-                try:
-                    pages.append(job.result())
-                except osint.OsintError as exc:
-                    failed.append({"url": item["url"], "why": str(exc)[:120]})
-                except Exception as exc:  # noqa: BLE001 — uma página ruim não derruba a conferência
-                    failed.append({"url": item["url"], "why": type(exc).__name__})
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+    done, failed = _read_all(candidates, terms)
+    pages = [page for _, page in done]
     relevant, sites = [], set()
     for page in pages:                            # dois endereços podem redirecionar para o mesmo site
         if page["passages"] and page["site"] not in sites:
