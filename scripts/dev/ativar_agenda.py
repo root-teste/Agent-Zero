@@ -1,3 +1,4 @@
+# Uso, na raiz do projeto: python -m scripts.dev.ativar_agenda
 from core.database import SessionLocal
 from core.models import Script
 

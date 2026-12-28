@@ -9,7 +9,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 from rich import print as rprint
-from ai_clients import ollama_bridge
+from cli import ollama_bridge
 
 load_dotenv()
 

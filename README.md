@@ -68,10 +68,10 @@ Detalhes em [SECURITY.md](SECURITY.md) e [docs/SEGURANCA-ESCOPO-E-ACOES.md](docs
 git clone https://github.com/root-teste/Agent-Zero.git
 cd Agent-Zero
 python3 -m venv .venv
-.venv/bin/pip install -r requirements-lock.txt
+.venv/bin/pip install -r requirements/lock.txt
 .venv/bin/python -m core.setup      # gera .env com chave nova; tudo opcional fica desligado
 ./iniciar.sh                        # API em 127.0.0.1:8000
-./iniciar-chat.sh                   # chat do agente no terminal
+./scripts/linux/iniciar-chat.sh     # chat do agente no terminal
 ```
 
 Guia completo, com Ollama, systemd e cofre: [docs/LINUX.md](docs/LINUX.md).
@@ -83,7 +83,7 @@ git clone https://github.com/root-teste/Agent-Zero.git
 cd Agent-Zero
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements-lock.txt
+pip install -r requirements/lock.txt
 python -m core.setup
 .\Iniciar.ps1
 ```
@@ -156,8 +156,12 @@ Agent-Zero/
 ├── agent/             daemon dos nós e worker de scripts
 ├── tests/             suíte automatizada
 ├── docs/              documentação técnica
-├── *.sh / *.ps1       scripts de início e parada (Linux / Windows)
-└── requirements-lock.txt
+├── scripts/           chat, MCP, gateway, Node Hub, sentinela e autostart
+│   ├── linux/         versões .sh
+│   ├── windows/       versões .ps1
+│   └── dev/           utilitários de desenvolvimento
+├── requirements/      dependências (base, dev, lock, voice-lock)
+└── iniciar / parar    início e parada da API (.sh no Linux, .ps1 no Windows)
 ```
 
 ## Documentação

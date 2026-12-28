@@ -41,7 +41,7 @@ O agente acordado. Estado em `<dados>/sentinel/`.
 - só pastas permitidas (`AGENT_FILE_ROOTS`) e a caixa de entrada; arquivos com cara de segredo são ignorados.
 - PDF/Office ainda não são lidos (falta biblioteca): o aviso chega, sem resumo.
 
-**Vigiar o lab** — `/vigiar lab`, `Iniciar-Sentinela.ps1` ou `lab.changes` / `/mudancas` sob demanda:
+**Vigiar o lab** — `/vigiar lab`, `scripts/windows/Iniciar-Sentinela.ps1` ou `lab.changes` / `/mudancas` sob demanda:
 - a cada `SENTINEL_LAB_MINUTES` (15) roda `node.health`; a cada 4 ciclos, `node.audit`;
 - compara com a linha de base (`baseline/<host>.json`) e avisa só mudanças: serviço com falha, container parou/voltou,
   disco passou de 85%, **porta nova exposta** (crítico), **sshd_config mudou** (crítico), IP novo errando SSH,
@@ -59,7 +59,7 @@ passo que falha e confere o resultado no fim. **Não foi executado em nenhum ser
 ## Diagnóstico e início automático
 - `/diagnostico` (ou `system.diagnose`): Ollama, MCP, Node Hub, sentinela, Paperclip, 9Router, ssh, nmap, chaves,
   rotas, memória e último resultado da régua, com o que fazer em cada item parado.
-- `Instalar-Autostart.ps1` (você roda): cria os `.vbs` UTF-16 em `shell:startup` para Ollama, Node Hub e Sentinela;
+- `scripts/windows/Instalar-Autostart.ps1` (você roda): cria os `.vbs` UTF-16 em `shell:startup` para Ollama, Node Hub e Sentinela;
   `-Remover` desfaz.
 
 ## Outras mudanças desta rodada

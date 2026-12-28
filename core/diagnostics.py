@@ -14,8 +14,8 @@ from .runtime_paths import data_directory
 
 
 def _script(name: str) -> str:
-    """Dica de script conforme o sistema: .\\Iniciar-X.ps1 no Windows, ./iniciar-x.sh no Linux."""
-    return f".\\{name}.ps1" if os.name == "nt" else f"./{name.lower()}.sh"
+    """Dica de script conforme o sistema: .\\scripts\\windows\\Iniciar-X.ps1 no Windows, ./scripts/linux/iniciar-x.sh no Linux."""
+    return f".\\scripts\\windows\\{name}.ps1" if os.name == "nt" else f"./scripts/linux/{name.lower()}.sh"
 
 
 def _http(url: str, timeout: float = 2.5) -> int | None:

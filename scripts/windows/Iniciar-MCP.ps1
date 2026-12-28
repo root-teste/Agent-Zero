@@ -2,7 +2,7 @@
 # Expõe network.inventory/route, brain.search, system.snapshot, pentest.scan via MCP HTTP.
 # Produção: atrás do NPM (HTTPS/step-ca). Nunca exponha fora do loopback sem MCP_API_KEY.
 $ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
+Set-Location (Resolve-Path "$PSScriptRoot\..\..")
 
 # Carrega .env se existir (SECOND_BRAIN_ROOT, SYSTEM_API_KEY, MCP_*)
 if (Test-Path ".env") {

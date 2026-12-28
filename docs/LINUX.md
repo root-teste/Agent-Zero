@@ -8,7 +8,7 @@ Plataforma de referência: Ubuntu/Kubuntu 26.04 (KDE Plasma em Wayland), Python 
 git clone https://github.com/root-teste/Agent-Zero.git
 cd Agent-Zero
 python3 -m venv .venv
-.venv/bin/pip install -r requirements-lock.txt
+.venv/bin/pip install -r requirements/lock.txt
 .venv/bin/python -m core.setup                 # cria .env (600) e ~/.local/share/agent-zero (700)
 # opcional, com um vault Obsidian como base de conhecimento:
 # .venv/bin/python -m core.setup --brain ~/caminho/do/vault
@@ -22,12 +22,12 @@ python3 -m venv .venv
 |---|---|---|
 | `.\Iniciar.ps1` | `./iniciar.sh` | API em `127.0.0.1:8000`, com a manutenção pendente aplicada antes |
 | `.\Parar.ps1` | `./parar.sh` | Para só os processos que o `iniciar.sh` registrou |
-| `.\Iniciar-Chat.ps1` | `./iniciar-chat.sh` | Chat do agente no terminal (`az chat`) |
-| `.\Iniciar-MCP.ps1` | `./iniciar-mcp.sh` | Servidor MCP em `127.0.0.1:8077` |
-| `.\Iniciar-Gateway.ps1` | `./iniciar-gateway.sh` | Gateway autenticado do modelo local em `127.0.0.1:8079` |
-| `.\Iniciar-NodeHub.ps1` | `./iniciar-nodehub.sh` | Node Hub; **escuta na rede local** (`0.0.0.0:8078`) |
-| `.\Iniciar-Sentinela.ps1` | `./iniciar-sentinela.sh` | Sentinela de arquivos e do lab |
-| `.\Instalar-Autostart.ps1` | `./instalar-autostart.sh` | Unidades `systemd --user` |
+| `.\scripts\windows\Iniciar-Chat.ps1` | `./scripts/linux/iniciar-chat.sh` | Chat do agente no terminal (`az chat`) |
+| `.\scripts\windows\Iniciar-MCP.ps1` | `./scripts/linux/iniciar-mcp.sh` | Servidor MCP em `127.0.0.1:8077` |
+| `.\scripts\windows\Iniciar-Gateway.ps1` | `./scripts/linux/iniciar-gateway.sh` | Gateway autenticado do modelo local em `127.0.0.1:8079` |
+| `.\scripts\windows\Iniciar-NodeHub.ps1` | `./scripts/linux/iniciar-nodehub.sh` | Node Hub; **escuta na rede local** (`0.0.0.0:8078`) |
+| `.\scripts\windows\Iniciar-Sentinela.ps1` | `./scripts/linux/iniciar-sentinela.sh` | Sentinela de arquivos e do lab |
+| `.\scripts\windows\Instalar-Autostart.ps1` | `./scripts/linux/instalar-autostart.sh` | Unidades `systemd --user` |
 
 O `parar.sh` (`core/stop.py`) confere cada processo em `/proc` antes de encerrá-lo: projeto, Python da `.venv`, comando `-m uvicorn core.main:app`, pasta de trabalho e hora de início (proteção contra reuso de PID). Se algum não bater, nada é parado.
 
@@ -39,9 +39,9 @@ curl -s -H "x-api-key: $(grep ^SYSTEM_API_KEY= .env | cut -d= -f2-)" http://127.
 ## Início automático (opcional)
 
 ```bash
-./instalar-autostart.sh --mostrar                  # mostra as unidades sem gravar
-./instalar-autostart.sh --ativar --somente api
-./instalar-autostart.sh --remover
+./scripts/linux/instalar-autostart.sh --mostrar                  # mostra as unidades sem gravar
+./scripts/linux/instalar-autostart.sh --ativar --somente api
+./scripts/linux/instalar-autostart.sh --remover
 ```
 
 A unidade `api` depende do `ollama.service` (`Wants`/`After`), aplica a manutenção pendente em `ExecStartPre` e sobe o Uvicorn só em `127.0.0.1`. Com ela ativa, controle a API por `systemctl --user restart|stop agent-zero-api`, não pelo `iniciar.sh`, para os dois não disputarem a porta 8000. O Node Hub fica fora do padrão porque escuta na rede.
@@ -127,4 +127,4 @@ O prompt do agente descreve o ambiente em que ele roda: sistema operacional, usu
 - **Tela** (`core/desktop.py`): `mss` e `pyautogui` dependem do X11. Numa sessão Wayland, a ferramenta responde "indisponível" em vez de capturar a tela errada.
 - **Ferramentas revisadas** (`core/reviewed_tools.py`): no Linux usam `ip neigh`, `systemctl`, `journalctl` e o socket do Docker, e dependem das permissões do usuário.
 - **Interface web:** a API escuta só em loopback. Expor a API para um painel em outra máquina exige um proxy reverso com HTTPS e autenticação, e é uma decisão de implantação.
-- O `requirements-lock.txt` marca com `sys_platform == "linux"` os pacotes só do Linux (`SecretStorage`, `jeepney`, `cryptography`, `cffi`, `pycparser`, `python3-xlib`).
+- O `requirements/lock.txt` marca com `sys_platform == "linux"` os pacotes só do Linux (`SecretStorage`, `jeepney`, `cryptography`, `cffi`, `pycparser`, `python3-xlib`).

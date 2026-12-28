@@ -2,7 +2,7 @@
 # Consumidor previsto: 9Router -> Paperclip (Custom model provider). Só texto, sem ferramentas.
 # Exige MODEL_GATEWAY_KEY no .env. Fora do loopback, publique só atrás do NPM (HTTPS).
 $ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
+Set-Location (Resolve-Path "$PSScriptRoot\..\..")
 
 if (Test-Path ".env") {
   Get-Content ".env" | Where-Object { $_ -match "^\s*[^#].*=" } | ForEach-Object {
