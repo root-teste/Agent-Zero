@@ -59,9 +59,18 @@ EXTRACT_PROMPT = (
     "preferências), procedimentos que funcionaram (passos/comandos) e problemas resolvidos. "
     "Ignore cumprimentos, tentativas que falharam sem lição e qualquer segredo (senhas, tokens, chaves). "
     "Cada item: frase curta e autossuficiente (<= 300 caracteres), em português. "
-    'Responda APENAS JSON: {"items":[{"kind":"fact|procedure","text":"...","tags":["..."],"importance":1-5}],'
+    "Um passo de plano, roteiro ou lista por fazer NÃO é um fato: nunca o escreva como se já tivesse acontecido. "
+    "Em 'status' use 'planned' para o que ainda está por fazer ou não se sabe se foi feito, e 'done' para o resto. "
+    "Guarde sempre as decisões, com a data; se uma foi trocada por outra, diga na mesma frase qual vale agora. "
+    "Texto RISCADO já não vale. "
+    'Responda APENAS JSON: {"items":[{"kind":"fact|procedure","text":"...","status":"done|planned",'
+    '"tags":["..."],"importance":1-5}],'
     '"episode":"resumo de 1-3 frases do que aconteceu"}'
 )
+
+
+# Fica no próprio texto: o modelo e a busca veem sempre que é um plano, seja qual for o caminho até ao item.
+PLANNED_PREFIX = "Planejado, sem confirmação de que foi feito: "
 
 
 class KnowledgeUnavailable(Exception):
@@ -130,9 +139,16 @@ def _extract(raw: str, model=None) -> dict:
     return {"items": items, "episode": " ".join(episodes)[:MAX_ITEM_CHARS]}
 
 
+def as_planned(body: str) -> str:
+    return body if body.startswith(PLANNED_PREFIX) else PLANNED_PREFIX + body
+
+
 def _clean_item(item: dict) -> dict | None:
     kind = item.get("kind") if item.get("kind") in ("fact", "procedure") else "fact"
-    body = command_policy.redact(str(item.get("text", "")).strip(), MAX_ITEM_CHARS)
+    body = str(item.get("text", "")).strip()
+    if item.get("status") == "planned" and len(body) >= 8:
+        body = as_planned(body)
+    body = command_policy.redact(body, MAX_ITEM_CHARS)
     if len(body) < 8 or "[redigido]" in body or "redigida]" in body:
         return None
     tags = [str(t)[:30] for t in (item.get("tags") or []) if isinstance(t, (str, int))][:6]
@@ -306,6 +322,29 @@ def _fuse(db, query: str, lexical: list, k: int) -> list | None:
     return sorted((known[i] for i in points), key=lambda r: -(points[r.id] + 0.0005 * r.importance))
 
 
+def _current_first(db, ranked: list) -> list[tuple]:
+    """Troca cada item substituído pela decisão que vale hoje; o antigo vai para o fim, com aviso.
+
+    Devolve (linha, data em que foi substituída ou None). Se a decisão nova foi apagada, a antiga volta a valer."""
+    current, stale, seen = [], [], set()
+    for row in ranked:
+        mark = first_ref(row.source_refs).get("superseded")
+        latest, visited = row, set()
+        while mark and mark["by"] not in visited:
+            visited.add(mark["by"])
+            newer = db.execute(text("SELECT id, kind, text, importance, uses, source_refs, created_at "
+                                    "FROM knowledge_items WHERE sha = :sha"), {"sha": mark["by"]}).first()
+            if newer is None:
+                break
+            latest, mark = newer, first_ref(newer.source_refs).get("superseded")
+        if latest.id != row.id:
+            stale.append((row, first_ref(latest.source_refs).get("decision") or "data desconhecida"))
+        if latest.id not in seen:
+            seen.add(latest.id)
+            current.append((latest, None))
+    return current + [(row, on) for row, on in stale if row.id not in seen]
+
+
 def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, touch: bool = True,
            semantic: bool = True) -> dict:
     q = _fts_query(query)
@@ -326,11 +365,12 @@ def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, 
     if fused is not None:
         ranked = fused
     picked, used = [], 0
-    for r in ranked:
-        t = tokens(len(r.text))
+    for r, replaced_on in _current_first(db, ranked):
+        body = f"[JÁ NÃO VALE, substituída pela decisão de {replaced_on}] {r.text}" if replaced_on else r.text
+        t = tokens(len(body))
         if used + t > token_budget or len(picked) >= k:
             break
-        picked.append({"id": r.id, "kind": r.kind, "text": r.text, **_provenance(r.source_refs, r.created_at)})
+        picked.append({"id": r.id, "kind": r.kind, "text": body, **_provenance(r.source_refs, r.created_at)})
         used += t
     if touch and picked:
         db.execute(text("UPDATE knowledge_items SET uses = uses + 1, last_used = :now WHERE id IN (%s)"
@@ -340,15 +380,19 @@ def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, 
             "search": "palavras" if fused is None else "palavras + significado"}
 
 
-def _provenance(source_refs, created_at) -> dict:
-    """De onde veio o item e há quanto tempo — para o modelo (e você) saberem o quanto confiar."""
+def first_ref(source_refs) -> dict:
     refs = source_refs
     if isinstance(refs, str):
         try:
             refs = json.loads(refs)
         except ValueError:
             refs = []
-    ref = (refs or [{}])[0] if isinstance(refs, list) else {}
+    return refs[0] if isinstance(refs, list) and refs and isinstance(refs[0], dict) else {}
+
+
+def _provenance(source_refs, created_at) -> dict:
+    """De onde veio o item e há quanto tempo — para o modelo (e você) saberem o quanto confiar."""
+    ref = first_ref(source_refs)
     if ref.get("file"):
         source = f"arquivo {ref['file']}"
     elif ref.get("conversation") is not None:

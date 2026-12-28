@@ -6,6 +6,8 @@
   para que uma pendência de um dia não vire um fato permanente.
 - Tags são normalizadas: minúsculas, sem acento, sem tags que são só hash/UUID.
 - E-mails e IDs (UUID, IDs do Notion, link_...) são trocados por marcadores antes de gravar.
+- O texto vai para o modelo em pedaços que acabam no fim de uma linha e dizem em que secção estão, com as
+  caixas "[ ]"/"[x]" e o texto riscado por extenso. Passo de plano por fazer nunca vira fato consumado.
 - Pastas configuráveis: BRAIN_STUDY_EXCLUDE (não estuda) e BRAIN_STUDY_DEMOTE (estuda com
   importância mínima). Valores: trechos de caminho separados por vírgula.
 """
@@ -30,6 +32,10 @@ _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 _HEX32_RE = re.compile(r"\b[0-9a-f]{32}\b", re.I)
 _LINK_RE = re.compile(r"\blink_[0-9a-f]{16,}\b", re.I)
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
+_PLAN_HEADING_RE = re.compile(r"^\W*(?:\d+[.)]\s*)?(?:plano|roteiro|passos|próxim|por fazer|a fazer|pendent|pendência|"
+                              r"falta|fase\s+\w+\b|etapa\s+\w+\b|to-?do)", re.I)
+_DONE_RE = re.compile(r"\b(?:feit[oa]s?|concluíd[oa]s?|aplicad[oa]s?|terminad[oa]s?|resolvid[oa]s?)\b|✅|✔", re.I)
 _HASH_TAG_RE = re.compile(r"^[0-9a-f-]{8,}$")
 
 
@@ -100,6 +106,50 @@ def scrub(text_: str) -> str:
     text_ = _UUID_RE.sub("[id]", text_)
     text_ = _LINK_RE.sub("[id]", text_)
     return _HEX32_RE.sub("[id]", text_)
+
+
+def _spell_out(line: str) -> str:
+    """Escreve por extenso o que a formatação diz e o modelo costuma ignorar."""
+    line = re.sub(r"^(\s*[-*+]\s*)\[ \]", r"\1POR FAZER:", line)
+    line = re.sub(r"^(\s*[-*+]\s*)\[[xX]\]", r"\1FEITO:", line)
+    return re.sub(r"~~(.+?)~~", r"[RISCADO, já não vale: \1]", line)
+
+
+def chunks(body: str, size: int) -> list[str]:
+    """Pedaços até `size` caracteres; cada um começa pelos títulos da secção onde o anterior parou."""
+    out, current, path = [], "", []
+    for raw in body.splitlines():
+        line = _spell_out(raw)
+        for start in range(0, max(1, len(line)), size):
+            piece = line[start:start + size]
+            if current and len(current) + len(piece) + 1 > size:
+                out.append(current)
+                current = "Secção: " + " > ".join(t for _, t in path) + "\n" if path else ""
+            current += piece + "\n"
+        heading = _HEADING_RE.match(raw)
+        if heading:
+            level = len(heading.group(1))
+            path = [p for p in path if p[0] < level] + [(level, heading.group(2)[:120])]
+    if current.strip():
+        out.append(current)
+    return out or [""]
+
+
+def pending_steps(body: str) -> list[str]:
+    """Passos por fazer: caixas vazias e listas dentro de secções de plano, sem sinal de conclusão."""
+    out, path = [], []
+    for line in body.splitlines():
+        heading = _HEADING_RE.match(line)
+        if heading:
+            level = len(heading.group(1))
+            path = [p for p in path if p[0] < level] + [(level, heading.group(2))]
+            continue
+        todo = re.match(r"\s*[-*+]\s*\[ \]", line)
+        step = re.match(r"\s*(?:[-*+]|\d+[.)])\s+(?!\[[xX]\])", line)
+        planned = any(_PLAN_HEADING_RE.match(t) for _, t in path) and not any(_DONE_RE.search(t) for _, t in path)
+        if todo or (step and planned and not _DONE_RE.search(line)):
+            out.append(line.strip())
+    return out
 
 
 def _patterns(var: str, default: str) -> list[str]:
