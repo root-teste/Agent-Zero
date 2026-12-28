@@ -202,10 +202,10 @@ def learn(db, path: str, skip: int = 0, progress=None) -> dict:
                 kept_chars += r["chars"]
             elif r.get("reason") == "já estava guardado":
                 dup += 1
-        # Depois dos itens do modelo, para também marcar os que descrevem uma decisão antiga.
-        outcome = decisions.learn(db, where, decided, source, brain_study.normalize_tags([f.stem[:30]]), say)
-        saved += outcome["saved"]
-        n += outcome["saved"]
+        kept = decisions.store(db, decided, source, brain_study.normalize_tags([f.stem[:30]]))
+        saved += len(kept)
+        n += len(kept)
+        kept_chars += sum(len(d.text) for d in kept)
         say(f"[{index}/{len(batch)}] {where}: {n} itens guardados"
             + (f", {failed} parte(s) falharam" if failed else ""))
         entry = {"file": where, "items": n}
@@ -213,9 +213,6 @@ def learn(db, path: str, skip: int = 0, progress=None) -> dict:
             entry["chunks_failed"] = failed
         if decided:
             entry["decisions"] = len(decided)
-            entry["superseded"] = len(outcome["superseded"])
-        if outcome["unchecked"]:
-            entry["decisions_unchecked"] = outcome["unchecked"]
         if len(chunks) > LEARN_MAX_CHUNKS:
             entry["truncated"] = True
         done.append(entry)

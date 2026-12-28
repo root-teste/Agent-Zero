@@ -322,7 +322,7 @@ def _fuse(db, query: str, lexical: list, k: int) -> list | None:
     return sorted((known[i] for i in points), key=lambda r: -(points[r.id] + 0.0005 * r.importance))
 
 
-def _current_first(db, ranked: list) -> list[tuple]:
+def _current_first(db, ranked: list, k: int) -> list[tuple]:
     """Troca cada item substituído pela decisão que vale hoje; o antigo vai para o fim, com aviso.
 
     Devolve (linha, data em que foi substituída ou None). Se a decisão nova foi apagada, a antiga volta a valer."""
@@ -338,10 +338,17 @@ def _current_first(db, ranked: list) -> list[tuple]:
                 break
             latest, mark = newer, first_ref(newer.source_refs).get("superseded")
         if latest.id != row.id:
-            stale.append((row, first_ref(latest.source_refs).get("decision") or "data desconhecida"))
+            stale.append((row, first_ref(latest.source_refs).get("decision")
+                          or first_ref(row.source_refs)["superseded"].get("on")))
         if latest.id not in seen:
             seen.add(latest.id)
             current.append((latest, None))
+    # Entre decisões, a mais recente primeiro, nas posições que já ocupavam e só entre os k primeiros:
+    # uma decisão recente mas pouco parecida com a pergunta não passa à frente.
+    places = [n for n, (row, _) in enumerate(current[:k]) if first_ref(row.source_refs).get("decision")]
+    newest = sorted((current[n] for n in places), key=lambda e: first_ref(e[0].source_refs)["decision"], reverse=True)
+    for n, entry in zip(places, newest):
+        current[n] = entry
     return current + [(row, on) for row, on in stale if row.id not in seen]
 
 
@@ -365,7 +372,7 @@ def recall(db, query: str, k: int = 8, token_budget: int = RECALL_TOKEN_BUDGET, 
     if fused is not None:
         ranked = fused
     picked, used = [], 0
-    for r, replaced_on in _current_first(db, ranked):
+    for r, replaced_on in _current_first(db, ranked, k):
         body = f"[JÁ NÃO VALE, substituída pela decisão de {replaced_on}] {r.text}" if replaced_on else r.text
         t = tokens(len(body))
         if used + t > token_budget or len(picked) >= k:
